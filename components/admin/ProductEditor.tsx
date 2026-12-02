@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui/Toast";
 import { updateProductAction, persistProductNameAction } from "@/app/actions/updateProduct";
 import { repriceFromFormulaAction } from "@/app/actions/catalog";
-import { suggestProductTitleAction, suggestProductTitlesAction } from "@/app/actions/aiContent";
+import { alignContentToTitleAction, suggestProductTitlesAction } from "@/app/actions/aiContent";
 import { computePrices, type PricingFormula } from "@/lib/pricing";
 import { isGenericPimName } from "@/lib/content";
 
@@ -76,7 +76,8 @@ export function ProductEditor({
   // Meta description + keywords follow the product name too (owner: "description aur keywords bhi title
   // se update ho"). Built from the actual product name + its category, so they describe THIS piece — not
   // the old generic "gold hand accessory" text. Each keeps following the name until hand-edited here.
-  const catName = categories.find((c) => c.id === product.categoryId)?.name || "artificial jewellery";
+  const [categoryId, setCategoryId] = useState(product.categoryId);
+  const catName = categories.find((c) => c.id === categoryId)?.name || "artificial jewellery";
   const catLc = catName.toLowerCase();
   const deriveDesc = (n: string) =>
     `Buy ${n.trim()} online at BlytheDIVA — ${catLc} for daily & festive wear at retail & wholesale prices from Sadar Bazar, Delhi. COD available, easy returns.`.slice(0, 180);
@@ -92,6 +93,7 @@ export function ProductEditor({
   useEffect(() => { if (keywordsAuto) setKeywords(deriveKeywords(name)); }, [name, keywordsAuto]);
   // Owner's spec keywords (e.g. "necklace set, earrings, maang tikka, uncut kundan") → the AI uses
   // these to build a BlytheDIVA-style title + description.
+  const [titleProductType, setTitleProductType] = useState("");
   const [specKeywords, setSpecKeywords] = useState("");
   const [suggesting, setSuggesting] = useState(false);
   // Image-scanned title OPTIONS the owner picks from (ChatGPT-style). Picking one aligns name+title+desc.
@@ -106,16 +108,15 @@ export function ProductEditor({
 
   async function suggestTitles() {
     setSuggestingTitles(true); setTitleOptions([]);
-    const catName = categories.find((c) => c.id === product.categoryId)?.name;
     const keywords = specKeywords.split(/[,\n]/).map((k) => k.trim()).filter(Boolean);
     try {
-      const res = await suggestProductTitlesAction({ name, category: catName, keywords, sku: product.sku, count: 4 });
+      const res = await suggestProductTitlesAction({ name, categoryId, titleProductType, keywords, sku: product.sku, count: 4 });
       if (res.ok && res.titles?.length) {
         setTitleOptions(res.titles);
         setTitlesUsedPhoto(!!res.usedImage);
         setTitleEngine({ provider: res.provider ?? "", notes: res.notes ?? [] });
         if (res.usedImage) toast(`${res.titles.length} titles suggested — from the photo 📸. Pick the best one.`);
-        else toast("⚠ No photo on this product — titles are only guessed from the category and will be vague. Add a photo (Photos tab) for accurate, ChatGPT-level titles.", "error");
+        else toast("Titles suggested from the product type and catalogue details.", "info");
       } else toast(res.error ?? "Couldn't suggest titles", "error");
     } catch {
       toast("Title suggestion timed out. Try again — the page is still usable.", "error");
@@ -142,16 +143,20 @@ export function ProductEditor({
 
   async function suggestTitle() {
     setSuggesting(true);
-    const catName = categories.find((c) => c.id === product.categoryId)?.name;
     const keywords = specKeywords.split(/[,\n]/).map((k) => k.trim()).filter(Boolean);
     try {
-      const res = await suggestProductTitleAction({ name, category: catName, keywords, sku: product.sku });
-      if (res.ok && res.title) {
-        setTitle(res.title);
-        if (res.description) setDescription(res.description);
-        const engine = res.fallbackUsed || res.provider === "deterministic" ? "offline template" : (res.provider === "openai" ? "OpenAI ✨" : res.provider ?? "AI");
-        toast(`Title & description written by ${engine}${res.usedImage ? " — from the product photo 📸" : ""}`);
-      } else toast(res.error ?? "Couldn't suggest a title", "error");
+      const res = await suggestProductTitlesAction({ name, categoryId, titleProductType, keywords, sku: product.sku, count: 1 });
+      const next = res.titles?.[0];
+      if (!res.ok || !next) {
+        toast(res.error ?? "Couldn't suggest a title", "error");
+        return;
+      }
+      setName(next);
+      setTitle(next);
+      setTitleAuto(true);
+      const copy = await alignContentToTitleAction({ name: next, category: catName, title: next, keywords, sku: product.sku });
+      if (copy.ok && copy.description) setDescription(copy.description);
+      toast(copy.ok ? "Title and description ready. Save changes to apply them." : copy.error ?? "Title ready. Enter a description and save.", copy.ok ? undefined : "error");
     } catch {
       toast("Auto title timed out. The page is still usable — try again.", "error");
     } finally {
@@ -210,7 +215,7 @@ export function ProductEditor({
           </div>
           <div>
             <label className={label}>Category</label>
-            <select name="category_id" defaultValue={product.categoryId} className={field}>
+            <select name="category_id" value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className={field}>
               {categories.map((c) => (
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}
@@ -309,20 +314,25 @@ export function ProductEditor({
         <div className="space-y-4">
           {/* Spec keywords → AI title + description in BlytheDIVA house style */}
           <div className="rounded-xl border border-emerald/30 bg-emerald-mist/20 p-3">
+            <label className={label}>Product type for titles
+              <input value={titleProductType} onChange={(e) => { setTitleProductType(e.target.value); setTitleOptions([]); }}
+                placeholder="e.g. Hair Accessory, Choti, Necklace Set" maxLength={80} disabled={suggesting || suggestingTitles}
+                className={`${field} mt-1`} />
+            </label>
             <label className={`${label} mb-1`}>Jewellery specifications <span className="text-muted/70">— 3–4 keywords for the AI</span></label>
             <input value={specKeywords} onChange={(e) => setSpecKeywords(e.target.value)}
               placeholder="e.g. necklace set, uncut kundan, earrings, maang tikka"
               className={field} />
             <div className="flex flex-wrap items-center gap-2 mt-2">
-              <button type="button" onClick={suggestTitles} disabled={suggestingTitles}
+              <button type="button" onClick={suggestTitles} disabled={suggestingTitles || suggesting}
                 className="text-xs px-3 py-1.5 rounded-full bg-ink text-white hover:bg-ink/90 disabled:opacity-50">
                 {suggestingTitles ? "Analysing photo…" : "✨ Suggest 3–4 titles"}
               </button>
-              <button type="button" onClick={suggestTitle} disabled={suggesting}
+              <button type="button" onClick={suggestTitle} disabled={suggesting || suggestingTitles}
                 className="text-xs px-3 py-1.5 rounded-full bg-emerald text-white hover:bg-emerald-dark disabled:opacity-50">
                 {suggesting ? "Writing…" : "Auto title + description"}
               </button>
-              <span className="text-[11px] text-muted">Scans the product photo + these specs, category, sub-category, style &amp; polish. Titles use only real, visible keywords — no invented pieces.</span>
+              <span className="text-[11px] text-muted">Uses the product photo and catalogue details to suggest short SEO titles that work across colour variants.</span>
             </div>
 
             {/* Image-scanned title options — pick one; name + title + description align to it. */}
@@ -330,15 +340,15 @@ export function ProductEditor({
               <div className="mt-3 rounded-xl border border-ink/15 bg-white p-3">
                 {titlesUsedPhoto === false && (
                   <div className="mb-2 rounded-lg border border-gold/50 bg-gold/10 px-3 py-2 text-xs text-gold-dark">
-                    ⚠ <b>No photo on this product</b>, so these titles are only guessed from the category and will be vague. Add a photo in the <b>Photos</b> tab, then click Suggest again — with a photo the AI reads the piece like ChatGPT (e.g. “…Designer Bracelet Watch for Women”).
+                    Based on catalogue details. Add a product photo in the <b>Photos</b> tab for image-based suggestions.
                   </div>
                 )}
                 {titlesUsedPhoto === true && (
-                  <p className="mb-2 text-[11px] text-emerald-dark">📸 Read from the product photo — like ChatGPT.</p>
+                  <p className="mb-2 text-[11px] text-emerald-dark">Based on the product photo and catalogue details.</p>
                 )}
                 {titleEngine && (
-                  <p className="mb-2 text-[11px] text-muted">Written by <b className="text-ink">{titleEngine.provider.split("+").map((x) => x === "openai" ? "OpenAI" : x === "gemini" ? "Gemini" : x === "groq" ? "Groq" : x).join(" + ")}</b>
-                    {titleEngine.notes.length > 0 && <span className="block text-rose">Not answered: {titleEngine.notes.join(" · ")}</span>}</p>
+                  <p className="mb-2 text-[11px] text-muted">Written by <b className="text-ink">{titleEngine.provider}</b>
+                    {titleEngine.notes.length > 0 && <span className="block text-rose">{titleEngine.notes.join(" · ")}</span>}</p>
                 )}
                 <p className="text-xs font-medium text-ink mb-2">Pick the best title <span className="text-muted font-normal">— it becomes the product name &amp; display title right away. Description is unchanged until you edit it or use Auto title + description.</span></p>
                 <div className="space-y-1.5">
