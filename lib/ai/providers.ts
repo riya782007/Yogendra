@@ -31,6 +31,8 @@ type ChatArgs = {
   extra?: Record<string, unknown>;
   /** Force a specific model for this call (otherwise the provider's default / env model). */
   model?: string;
+  /** Report the model that produced the completion, including provider fallbacks. */
+  onModel?: (model: string) => void;
 };
 
 async function chat(endpoint: string, key: string, model: string, a: ChatArgs): Promise<string> {
@@ -63,6 +65,7 @@ async function chat(endpoint: string, key: string, model: string, a: ChatArgs): 
     // Say WHY it is empty (a refusal, a length cut-off, a reasoning model that spent its tokens) —
     // "empty completion" alone hid the cause on the owner's title screen (Nov 2026).
     if (!content) throw new Error(`empty completion from ${model}${msg?.refusal ? ` — refused: ${String(msg.refusal).slice(0, 80)}` : ""} (finish: ${j?.choices?.[0]?.finish_reason ?? "?"})`);
+    a.onModel?.(typeof j.model === "string" ? j.model : model);
     return content;
   } finally { clearTimeout(t); }
 }
@@ -166,10 +169,10 @@ export function geminiTextConfigured() { return !!geminiTextKey(); }
 const GEMINI_FALLBACKS = ["gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-flash-latest", "gemini-2.5-flash"];
 let geminiWorking: string | null = null;
 let geminiListed: string[] | null = null;
-async function geminiListFlash(key: string): Promise<string[]> {
+async function geminiListFlash(key: string, signal?: AbortSignal): Promise<string[]> {
   if (geminiListed) return geminiListed;
   try {
-    const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", { headers: { "x-goog-api-key": key }, signal: AbortSignal.timeout(3_000) });
+    const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", { headers: { "x-goog-api-key": key }, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(3_000)]) : AbortSignal.timeout(3_000) });
     const j: any = r.ok ? await r.json() : {};
     const ids = ((j?.models ?? []) as any[])
       .filter((m) => (m.supportedGenerationMethods ?? []).includes("generateContent"))
@@ -180,7 +183,7 @@ async function geminiListFlash(key: string): Promise<string[]> {
     // Newest first; full Flash before Flash-Lite at the same version.
     const rank = (n: string) => (n.includes("preview") ? 2 : 0) + (n.includes("lite") ? 1 : 0); // stable, full Flash first
     geminiListed = ids.sort((x, y) => ver(y) - ver(x) || rank(x) - rank(y));
-  } catch { geminiListed = []; }
+  } catch { return []; }
   return geminiListed;
 }
 /** POST generateContent with automatic model fallback. `wantModel` is the preferred model id. */
@@ -189,8 +192,8 @@ export async function geminiGenerate(key: string, wantModel: string | undefined,
   // Cold server: ask Google once which Flash models THIS key may use (≈0.3 s), instead of walking a list
   // of 404s — that walk plus a slow model used up the whole time limit ("gemini: This operation was
   // aborted", Nov 2026).
-  const listed = geminiWorking ? [] : await geminiListFlash(key);
-  const queue = [geminiWorking, wantModel && (!listed.length || listed.includes(wantModel)) ? wantModel : null, ...listed, ...GEMINI_FALLBACKS].filter(Boolean) as string[];
+  const listed = wantModel || geminiWorking ? [] : await geminiListFlash(key, signal);
+  const queue = [wantModel, geminiWorking, ...listed, ...GEMINI_FALLBACKS].filter(Boolean) as string[];
   let lastErr = "no gemini model answered";
   let listedOnce = listed.length > 0;
   while (queue.length) {
@@ -219,7 +222,7 @@ export async function geminiGenerate(key: string, wantModel: string | undefined,
       if (res.status === 400 && /thinking/i.test(txt) && withThinking) continue; // retry without thinkingConfig
       if (res.status === 400 && /thinking/i.test(txt)) break;
       if (res.status === 404 || /no longer available|not found|not supported/i.test(txt)) {
-        if (!listedOnce) { listedOnce = true; queue.unshift(...(await geminiListFlash(key)).filter((m) => !tried.has(m))); }
+        if (!listedOnce) { listedOnce = true; queue.unshift(...(await geminiListFlash(key, signal)).filter((m) => !tried.has(m))); }
         break;
       }
       throw new Error(lastErr); // auth / quota / bad request: another model won't help
@@ -235,7 +238,7 @@ export async function geminiChat(a: ChatArgs): Promise<string> {
   const controller = new AbortController();
   const t = setTimeout(() => controller.abort(), a.timeoutMs ?? (a.imageBase64 ? 30_000 : 18_000));
   try {
-    const { json: j } = await geminiGenerate(key, want, {
+    const { json: j, model } = await geminiGenerate(key, want, {
       contents: [{
         role: "user",
         parts: [
@@ -251,6 +254,7 @@ export async function geminiChat(a: ChatArgs): Promise<string> {
     }, controller.signal);
     const text = (j?.candidates?.[0]?.content?.parts ?? []).map((p: any) => p.text ?? "").join("");
     if (!text) throw new Error(`empty completion (${j?.candidates?.[0]?.finishReason ?? j?.promptFeedback?.blockReason ?? "no reason"})`);
+    a.onModel?.(typeof j.modelVersion === "string" ? j.modelVersion : model);
     return text;
   } finally { clearTimeout(t); }
 }

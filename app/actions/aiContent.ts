@@ -23,38 +23,36 @@ function stripCode(title: string | undefined, sku: string): string {
   return t.replace(/\s{2,}/g, " ").replace(/\s+([,.])/g, "$1").replace(/^[\s\-–|]+|[\s\-–|]+$/g, "").trim();
 }
 
-async function fetchProductImage(p: any): Promise<{ imageBase64?: string; imageMime?: string }> {
+async function fetchProductImage(p: any, budgetMs = 4_000): Promise<{ imageBase64?: string; imageMime?: string; hadPhoto?: boolean }> {
   try {
-    const prodImgs = (p.images ?? []).filter((i: any) => typeof i?.path === "string" && i.path.startsWith("http"));
-    const varImgs = ((p.variants ?? []) as any[]).flatMap((v: any) =>
-      (((v.image_paths ?? []) as string[]) || [])
-        .filter((u) => typeof u === "string" && u.startsWith("http"))
-        .map((path) => ({ path, kind: "variant" })));
-    const imgs = [...prodImgs, ...varImgs];
-    if (!imgs.length) return {};
-    const pick =
-      prodImgs.find((i: any) => i.kind === "source" || i.kind === "flatlay") ??
-      prodImgs.find((i: any) => i.kind === "model") ??
-      imgs[0];
-    // 4s, not 12s. The whole serverless function is killed at 10s, so a 12-second image download
-    // could never finish AND leave time for the model — it just guaranteed the request died with
-    // nothing to show. Failing fast returns {} and the caller writes copy from the fields instead,
-    // which is a worse title but an actual answer. (Applies to every "read the photo" path here.)
-    // Ask for a ~800px copy where the host can resize (Supabase Pro / Cloudinary): a full-size photo is
-    // several MB, and uploading that to the model was part of why replies missed the 10 s limit.
-    const small = /\/storage\/v1\/object\/public\//.test(pick.path)
-      ? pick.path.replace("/storage/v1/object/public/", "/storage/v1/render/image/public/") + (pick.path.includes("?") ? "&" : "?") + "width=800&quality=75&resize=contain"
-      : /res\.cloudinary\.com\/[^/]+\/image\/upload\//.test(pick.path) && !/\/upload\/[a-z]_/.test(pick.path)
-        ? pick.path.replace("/image/upload/", "/image/upload/w_800,q_75,f_jpg/")
-        : null;
-    let r = small ? await fetch(small, { signal: AbortSignal.timeout(3_000) }).catch(() => null as any) : null;
-    if (!r?.ok || !/^image\//.test(r.headers.get("content-type") ?? "")) r = await fetch(pick.path, { signal: AbortSignal.timeout(4_000) });
-    if (!r.ok) return {};
-    const imageMime = r.headers.get("content-type") || "image/jpeg";
-    const imageBase64 = Buffer.from(await r.arrayBuffer()).toString("base64");
-    return { imageBase64, imageMime };
+    const prodImgs = (p.images ?? []).filter((i: any) => typeof i?.path === "string" && /^https?:\/\//i.test(i.path));
+    const originals = prodImgs.filter((i: any) => ["source", "flatlay"].includes(i.kind));
+    const variants = (p.variants ?? []).flatMap((v: { image_paths?: string[] }) => v.image_paths ?? []);
+    const images = [...new Set<string>([
+      ...originals.map((i: any) => i.path), ...prodImgs.map((i: any) => i.path),
+      ...variants, p.thumbnail_path,
+    ].filter((path) => typeof path === "string" && /^https?:\/\//i.test(path)))];
+    const deadline = Date.now() + budgetMs;
+    for (const path of images) {
+      const smaller = /res\.cloudinary\.com\/[^/]+\/image\/upload\//.test(path) && !/\/upload\/[a-z]_/.test(path)
+        ? path.replace("/image/upload/", "/image/upload/w_1000,q_80,f_jpg/") : path;
+      for (const url of new Set([smaller, path])) {
+        const left = deadline - Date.now();
+        if (left < 100) return { hadPhoto: true };
+        try {
+          const response = await fetch(url, { signal: AbortSignal.timeout(Math.min(left, 1_250)) });
+          const imageMime = response.headers.get("content-type")?.split(";")[0];
+          if (!response.ok || !imageMime || !/^image\/(jpeg|png|webp|gif)$/.test(imageMime)) continue;
+          const bytes = await response.arrayBuffer();
+          if (bytes.byteLength > 0 && bytes.byteLength <= 6 * 1024 * 1024) {
+            return { imageBase64: Buffer.from(bytes).toString("base64"), imageMime, hadPhoto: true };
+          }
+        } catch { /* Try the next product image within the same deadline. */ }
+      }
+    }
+    return { hadPhoto: images.length > 0 };
   } catch {
-    return {};
+    return { hadPhoto: true };
   }
 }
 
@@ -170,85 +168,50 @@ export async function listProductsMissingAiAction(): Promise<{ skus: string[]; t
   return { skus: missing, total: skus.length };
 }
 
-export async function suggestProductTitleAction(input: { name: string; category?: string; keywords?: string[]; sku?: string }): Promise<{ ok: boolean; title?: string; description?: string; provider?: string; fallbackUsed?: boolean; usedImage?: boolean; error?: string }> {
+export async function suggestProductTitlesAction(input: {
+  name: string; categoryId?: string; titleProductType?: string; keywords?: string[]; sku?: string; count?: number;
+}): Promise<{ ok: boolean; titles?: string[]; provider?: string; usedImage?: boolean; notes?: string[]; error?: string }> {
+  const deadline = Date.now() + 9_000;
   if (!(await requirePerm("catalog.edit"))) return { ok: false, error: "not permitted" };
-  const name = (input.name ?? "").trim();
-  if (!name) return { ok: false, error: "Enter a product name first" };
+  const sku = (input.sku ?? "").trim();
   try {
-    let subcategoryName: string | undefined, styleName: string | undefined, polishes: string[] = [];
-    let imageBase64: string | undefined, imageMime: string | undefined;
-    const skuStr = (input.sku ?? "").trim();
-    if (input.sku) {
-      const p = await getProductBySku(input.sku);
-      if (p) {
-        subcategoryName = (p as any).subcategory?.name;
-        polishes = (p.variants ?? []).map((v: any) => v.polish ?? "").filter(Boolean);
-        if ((p as any).style_id) {
-          const { data: st } = await supabaseServer().from("styles").select("name").eq("id", (p as any).style_id).maybeSingle();
-          styleName = (st as any)?.name;
-        }
-        const img = await fetchProductImage(p);
-        imageBase64 = img.imageBase64; imageMime = img.imageMime;
-      }
-    }
-    const { content, provider, fallbackUsed } = await generateProductContent({
-      name: nameForAi(name, skuStr), sku: input.sku || name, categoryName: input.category,
-      subcategoryName, styleName, polishes, colors: [],
-      keywords: (input.keywords ?? []).map((k) => k.trim()).filter(Boolean),
-      imageBase64, imageMime,
-    } as any, { visionFirst: true });
-    const cleanTitle = stripCode(content.title, skuStr) || content.title;
-    return { ok: true, title: cleanTitle, description: content.description, provider, fallbackUsed, usedImage: !!imageBase64 };
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Could not suggest a title" };
-  }
-}
+    const p = sku ? await getProductBySku(sku) : null;
+    if (sku && !p) return { ok: false, error: "Product not found." };
+    const sb = supabaseServer();
+    const selectedCategory = input.categoryId && input.categoryId !== p?.category_id;
+    const styleId = (p as { style_id?: string } | null)?.style_id;
+    const sub = (p as { subcategory?: { name?: string }; subcategory_id?: string } | null);
+    const [image, style, category, subcategory] = await Promise.all([
+      p ? fetchProductImage(p, Math.max(0, Math.min(2_200, deadline - Date.now() - 5_000))) : Promise.resolve(null),
+      styleId ? within(Promise.resolve(sb.from("styles").select("name").eq("id", styleId).maybeSingle()), 1_200) : null,
+      selectedCategory ? within(Promise.resolve(sb.from("categories").select("name").eq("id", input.categoryId!).maybeSingle()), 1_200) : null,
+      !selectedCategory && sub?.subcategory_id && !sub.subcategory?.name
+        ? within(Promise.resolve(sb.from("subcategories").select("name").eq("id", sub.subcategory_id).maybeSingle()), 1_200) : null,
+    ]);
+    if (selectedCategory && !category?.data?.name) return { ok: false, error: "Could not read the selected category." };
+    if (image?.hadPhoto && !image.imageBase64) return { ok: false, error: "The product photo could not be loaded. Check the Photos tab and try again." };
 
-export async function suggestProductTitlesAction(input: { name: string; category?: string; keywords?: string[]; sku?: string; count?: number }): Promise<{ ok: boolean; titles?: string[]; provider?: string; usedImage?: boolean; notes?: string[]; error?: string }> {
-  if (!(await requirePerm("catalog.edit"))) return { ok: false, error: "not permitted" };
-  const name = (input.name ?? "").trim();
-  const skuStr = (input.sku ?? "").trim();
-  const t0 = Date.now();
-  try {
-    let subcategoryName: string | undefined, styleName: string | undefined, polishes: string[] = [];
-    let imageBase64: string | undefined, imageMime: string | undefined;
-    let avoidTitles: string[] = [];
-    if (input.sku) {
-      const p = await getProductBySku(input.sku);
-      if (p) {
-        subcategoryName = (p as any).subcategory?.name;
-        polishes = (p.variants ?? []).map((v: any) => v.polish ?? "").filter(Boolean);
-        if ((p as any).style_id) {
-          const { data: st } = await supabaseServer().from("styles").select("name").eq("id", (p as any).style_id).maybeSingle();
-          styleName = (st as any)?.name;
-        }
-        // Titles other designs of the same sub-category already carry, so the AI names what is different.
-        const subId = (p as any).subcategory_id;
-        const [img0, sib] = await Promise.all([
-          within(fetchProductImage(p), 2_500),
-          subId ? within(Promise.resolve(supabaseServer().from("products").select("name,sku").eq("subcategory_id", subId).neq("sku", p.sku).order("created_at", { ascending: false }).limit(40)), 1_500) : Promise.resolve(null),
-        ]);
-        const img = img0 ?? {} as any;
-        imageBase64 = img.imageBase64; imageMime = img.imageMime;
-        avoidTitles = (((sib as any)?.data as any[]) ?? []).map((r) => preferredTitle({ name: r.name, sku: r.sku })).filter(Boolean) as string[];
-      }
+    const result = await generateTitleOptions({
+      sku,
+      name: nameForAi(input.name || p?.name, sku),
+      titleProductType: input.titleProductType?.slice(0, 80),
+      categoryName: category?.data?.name ?? p?.category?.name,
+      subcategoryName: selectedCategory ? undefined : sub?.subcategory?.name ?? subcategory?.data?.name,
+      styleName: style?.data?.name,
+      polishes: p?.variants.map((v) => v.polish ?? "").filter(Boolean),
+      colors: p?.variants.map((v) => v.color ?? "").filter(Boolean),
+      keywords: (input.keywords ?? []).map((keyword) => keyword.trim()).filter(Boolean).slice(0, 20),
+      imageBase64: image?.imageBase64,
+      imageMime: image?.imageMime,
+    }, input.count, Math.max(0, deadline - Date.now()));
+
+    if (!result.titles.length) {
+      const details = result.errors.length ? ` ${result.errors.join(" · ")}` : "";
+      return { ok: false, error: `No usable titles were returned.${details} Try again or add confirmed jewellery specs.` };
     }
-    const { titles, provider, usedImage, errors } = await generateTitleOptions({
-      avoidTitles,
-      name: nameForAi(name, skuStr), sku: input.sku || name, categoryName: input.category,
-      subcategoryName, styleName, polishes, colors: [],
-      keywords: (input.keywords ?? []).map((k) => k.trim()).filter(Boolean),
-      imageBase64, imageMime,
-    } as any, Math.min(4, Math.max(3, input.count ?? 4)), Math.max(3_000, 9_000 - (Date.now() - t0)));
-    const clean = titles.map((t) => stripCode(t, skuStr) || t).filter(Boolean);
-    if (!clean.length || provider === "deterministic") {
-      return { ok: false, error: `The AI didn't answer, so no titles were suggested${errors.length ? ` (${errors.join("; ")})` : ""}. Try again in a minute.` };
-    }
-    // `notes` = why any model did not answer (e.g. "openai: 429 quota") — shown under the titles so a
-    // dead API key / used-up credit is visible instead of silently falling back to a weaker model.
-    return { ok: true, titles: clean, provider, usedImage, notes: errors };
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Could not suggest titles" };
+    return { ok: true, titles: result.titles, provider: result.provider, usedImage: result.usedImage, notes: result.errors };
+  } catch {
+    return { ok: false, error: "Could not suggest titles for this product." };
   }
 }
 
@@ -297,7 +260,7 @@ export async function alignContentToTitleAction(input: { sku?: string; name?: st
     if (input.sku) {
       const p = await getProductBySku(input.sku);
       if (p) {
-        subcategoryName = (p as any).subcategory?.name;
+        subcategoryName = !input.category || input.category === p.category?.name ? (p as any).subcategory?.name : undefined;
         polishes = (p.variants ?? []).map((v: any) => v.polish ?? "").filter(Boolean);
         if ((p as any).style_id) {
           const { data: st } = await supabaseServer().from("styles").select("name").eq("id", (p as any).style_id).maybeSingle();
