@@ -435,16 +435,23 @@ export async function generateTitleOptions(p: ProductLike & { titleProductType?:
       reading = await Promise.any(readers.map(async (reader) => {
         const reply = await ask(reader, prompt, photoReply, readBudget, true);
         const identified = reply?.data.observations.productType;
+        // A reader that calls a Bridal Set a "Necklace Set" (one of its own pieces) has still read the
+        // right product — Dec 2026: the Ela bridal set got no titles at all because of this.
+        const seen = typesIn(identified);
         const valid = identified && (catalogueTypes.length
           ? matchesType(identified, catalogueTypes)
-          : typesIn(identified).length === 1);
-        if (!reply || !valid) throw new Error("No unambiguous photo reading");
+            || (seen.length > 0 && seen.every((t) => catalogueTypes.includes(t) || catalogueTypes.some((m) => GOES_WITH[m]?.includes(t))))
+          : seen.length === 1);
+        if (!reply) throw new Error("No photo reading");
+        if (!valid) { errors.push(`${reader.name} (photo): saw "${String(identified).slice(0, 40)}"`); throw new Error("No unambiguous photo reading"); }
         return reply;
       })).catch(() => null);
     }
     if (!reading) {
       errors.push("The product photo could not be analysed.");
-      if (!specifiedType) {
+      // The shop already knows what the piece is (sub-category / category): still write titles from the
+      // catalogue facts instead of showing nothing.
+      if (!specifiedType && !catalogueTypes.length) {
         return { titles: [], provider: "", usedImage: false, errors: [...errors, "Enter the exact Product type for titles or add a close-up of the item."] };
       }
     }
