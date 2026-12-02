@@ -7,9 +7,10 @@ import { cleanTiers, DEFAULT_FORMULA, parseRupeeSearch } from "../pricing";
 import { isCodOrder, isPrepaidOrder } from "../orderPayment";
 import { phoneDigits, recordMatchesShopperQuery } from "../phone";
 import { scoreQuery } from "../search";
-import { MANUAL_ADJUSTMENT_OR } from "../stockRecord";
+import { MANUAL_ADJUSTMENT_OR, isManualRow, ratePaise, valuePaise } from "../stockRecord";
 import { goodsValue } from "../salesValue";
 import { listingTitle } from "../content.base";
+import { isTradeExclusive, tradeInvoiceGrandPaise, billGrandPaise } from "../orderBill";
 
 /**
  * PostgREST caps every select at 1000 rows (the `max-rows` default). With a 4000+ product
@@ -494,7 +495,7 @@ export async function getEmployeePerformance(range?: { from?: string; to?: strin
   // Exclude pending backorders (not sold yet — held like an estimate) and cancelled/refunded bills,
   // so a salesperson isn't credited for a sale that never actually happened.
   // `sales` = goods value only (no shipping / packing / GST — owner, Oct 2026); `billed` = full bill amount.
-  let q = sb.from("orders").select("sales_employee_id,total,amount_paid,created_at,status,is_backorder,bill_type,gst_mode,extra_packing,extra_courier,extra_adjustment").not("sales_employee_id", "is", null).or("is_backorder.is.null,is_backorder.eq.false").eq("cod_hold", false);
+  let q = sb.from("orders").select("sales_employee_id,total,amount_paid,created_at,status,is_backorder,bill_type,gst_mode,channel,extra_packing,extra_courier,extra_adjustment").not("sales_employee_id", "is", null).or("is_backorder.is.null,is_backorder.eq.false").eq("cod_hold", false);
   if (range?.from) q = q.gte("created_at", range.from);
   if (range?.to) q = q.lte("created_at", range.to);
   const { data } = await q;
@@ -544,7 +545,7 @@ export async function getCustomerSpend(range?: { from?: string; to?: string }): 
   const sb = supabaseServer();
   // Count EVERY bill the customer took — cash memos AND GST invoices — at its GOODS value (lib/salesValue):
   // shipping, packing and GST are overheads, not purchases, so they don't push anyone over a target.
-  let q = sb.from("orders").select("customer_id,total,bill_type,gst_mode,extra_packing,extra_courier,extra_adjustment,created_at,status,is_backorder").not("customer_id", "is", null).or("is_backorder.is.null,is_backorder.eq.false").eq("cod_hold", false);
+  let q = sb.from("orders").select("customer_id,total,bill_type,gst_mode,channel,extra_packing,extra_courier,extra_adjustment,created_at,status,is_backorder").not("customer_id", "is", null).or("is_backorder.is.null,is_backorder.eq.false").eq("cod_hold", false);
   if (range?.from) q = q.gte("created_at", range.from);
   if (range?.to) q = q.lte("created_at", range.to);
   const { data } = await q;
@@ -566,12 +567,39 @@ export async function getCustomerSpend(range?: { from?: string; to?: string }): 
  *  like the printed invoice) − amount paid − return credits (credit notes incl. their GST share).
  *  Fixes the client's two escalations: "GST chhod diya" (outstanding rose by the pre-tax total)
  *  and returns never reducing what the customer owes. */
-export function orderReceivable(o: { total?: number | null; amount_paid?: number | null; bill_type?: string | null; gst_mode?: string | null }, returnCredit = 0): number {
-  const total = o.total ?? 0;
-  const grand = o.bill_type === "gst" && (o.gst_mode ?? "exclusive") !== "inclusive"
-    ? Math.round((total + Math.round((total * 3) / 100)) / 100) * 100
-    : total;
+export function orderReceivable(o: { total?: number | null; amount_paid?: number | null; bill_type?: string | null; gst_mode?: string | null; channel?: string | null; grand?: number | null }, returnCredit = 0): number {
+  // Same grand total the printed invoice shows (lib/orderBill billGrandPaise): GST is added on top only
+  // for a bill pinned EXCLUSIVE; a dealer bill's total already contains it; a bill with no GST mode set
+  // is inclusive — the old rule charged those 3% extra in the ledger and outstanding (Oct 2026).
+  const grand = billGrandPaise(o);
   return Math.max(0, grand - (o.amount_paid ?? 0) - returnCredit);
+}
+
+/** Attach `grand` (the printed invoice's grand total) to every dealer trade-portal bill in `rows`, so
+ *  screens never add GST again on a total that already contains it (see lib/orderBill). Rows need
+ *  id, channel, bill_type and gst_mode; other rows are left alone. */
+export async function attachInvoiceGrand<T extends { id: string; channel?: string | null; bill_type?: string | null; gst_mode?: string | null }>(rows: T[]): Promise<T[]> {
+  const trade = rows.filter((r) => isTradeExclusive(r));
+  if (!trade.length) return rows;
+  const sb = supabaseServer();
+  const ids = [...new Set(trade.map((r) => r.id))];
+  const lines = new Map<string, number>();
+  const extras = new Map<string, any>();
+  for (let i = 0; i < ids.length; i += 200) {
+    const part = ids.slice(i, i + 200);
+    const [{ data: its }, { data: ex }] = await Promise.all([
+      sb.from("order_items").select("order_id,line_total,unit_price,qty").in("order_id", part),
+      sb.from("orders").select("id,extra_packing,extra_courier,extra_adjustment").in("id", part),
+    ]);
+    for (const it of ((its as any[]) ?? [])) lines.set(it.order_id, (lines.get(it.order_id) ?? 0) + (it.line_total ?? (it.unit_price ?? 0) * (it.qty ?? 0)));
+    for (const e of ((ex as any[]) ?? [])) extras.set(e.id, e);
+  }
+  for (const r of trade) {
+    if (!lines.has(r.id)) continue; // no lines found — leave the old rule rather than guess
+    const e = extras.get(r.id) ?? {};
+    (r as any).grand = tradeInvoiceGrandPaise(lines.get(r.id)!, { packing: e.extra_packing, courier: e.extra_courier, adjustment: e.extra_adjustment });
+  }
+  return rows;
 }
 
 /** Σ return credit (returns.amount, incl. GST share) per order id, for a set of orders. */
@@ -579,10 +607,15 @@ export async function returnCreditsByOrder(orderIds: string[]): Promise<Map<stri
   const m = new Map<string, number>();
   if (!orderIds.length) return m;
   const sb = supabaseServer();
-  const { data } = await sb.from("returns").select("ref_order_id,amount").eq("kind", "sales").in("ref_order_id", orderIds);
-  for (const r of ((data as any[]) ?? [])) {
-    if (!r.ref_order_id) continue;
-    m.set(r.ref_order_id, (m.get(r.ref_order_id) ?? 0) + (r.amount ?? 0));
+  // In chunks: a long customer history (or every order, for Creditors) as one in() list makes the
+  // request URL too long and the read fails — silently dropping every return credit.
+  const ids = [...new Set(orderIds)];
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data } = await sb.from("returns").select("ref_order_id,amount").eq("kind", "sales").in("ref_order_id", ids.slice(i, i + 200));
+    for (const r of ((data as any[]) ?? [])) {
+      if (!r.ref_order_id) continue;
+      m.set(r.ref_order_id, (m.get(r.ref_order_id) ?? 0) + (r.amount ?? 0));
+    }
   }
   return m;
 }
@@ -590,8 +623,8 @@ export async function returnCreditsByOrder(orderIds: string[]): Promise<Map<stri
  *  Σ bill total − amount paid). Important for wholesale credit tracking. */
 export async function getCreditors(): Promise<{ id: string | null; name: string; phone: string; outstanding: number; bills: number }[]> {
   const sb = supabaseServer();
-  const { data } = await sb.from("orders").select("id,customer_id,customer_name,customer_phone,total,amount_paid,bill_type,gst_mode,status");
-  const rows0 = ((data as any[]) ?? []).filter((o) => o.status !== "cancelled");
+  const { data } = await sb.from("orders").select("id,customer_id,customer_name,customer_phone,total,amount_paid,bill_type,gst_mode,status,channel");
+  const rows0 = await attachInvoiceGrand(((data as any[]) ?? []).filter((o) => o.status !== "cancelled"));
   const credits = await returnCreditsByOrder(rows0.map((o) => o.id));
   const map = new Map<string, { id: string | null; name: string; phone: string; outstanding: number; bills: number }>();
   for (const o of rows0) {
@@ -769,9 +802,13 @@ export async function getCustomerById(id: string) {
   // Order history: linked customer_id plus any POS sales saved with the same phone.
   // (Two separate queries merged — avoids putting a raw phone into an or() filter.)
   const phone = (c as any).phone;
-  const sel = "id,total,amount_paid,invoice_no,channel,bill_type,gst_mode,payment_mode,status,created_at,customer_id,customer_phone";
-  const byId = await sb.from("orders").select(sel).eq("customer_id", id).order("created_at", { ascending: false }).limit(100);
-  const byPhone = phone ? await sb.from("orders").select(sel).eq("customer_phone", phone).order("created_at", { ascending: false }).limit(100) : { data: [] as any[] };
+  // The ledger needs the WHOLE history: the old 100-bill cap cut a regular dealer's oldest bills out,
+  // so the running balance started from the wrong place (owner: "ledgers theek se banke nahi aa rahe").
+  const sel = "id,total,amount_paid,invoice_no,channel,bill_type,gst_mode,payment_mode,status,created_at,customer_id,customer_phone,admin_note";
+  const [byId, byPhone] = await Promise.all([
+    sb.from("orders").select(sel).eq("customer_id", id).order("created_at", { ascending: false }).limit(3000),
+    phone ? sb.from("orders").select(sel).eq("customer_phone", phone).order("created_at", { ascending: false }).limit(3000) : Promise.resolve({ data: [] as any[] }),
+  ]);
   const seen = new Set<string>();
   const list = [...((byId.data as any[]) ?? []), ...((byPhone.data as any[]) ?? [])]
     .filter((o) => (seen.has(o.id) ? false : (seen.add(o.id), true)))
@@ -781,6 +818,7 @@ export async function getCustomerById(id: string) {
   // unpaid invoices roll up automatically. The DB column `credit_balance` is now a
   // *manual override* (advance received, store credit, hand-entered adjustment) — kept as
   // a fallback so existing data continues to display.
+  await attachInvoiceGrand(list as any[]);
   const custCredits = await returnCreditsByOrder(list.map((o: any) => o.id));
   const outstandingFromOrders = list
     .filter((o: any) => o.status !== "cancelled" && o.status !== "void")
@@ -901,6 +939,7 @@ export async function getOrdersPage(opts: { page?: number; pageSize?: number; q?
     for (const r of ((rets as any[]) ?? [])) if (r.ref_order_id) by.set(r.ref_order_id, (by.get(r.ref_order_id) ?? 0) + (r.qty ?? 0));
     for (const r of rows) r.returned_qty = by.get(r.id) ?? 0;
   }
+  await attachInvoiceGrand(rows); // dealer bills: grand total as printed (GST already inside total)
   return { rows, total: count ?? 0, page, pageSize };
 }
 
@@ -946,18 +985,42 @@ export async function getLastPurchaseCosts(): Promise<{ byProduct: Record<string
   return { byProduct, byVariant };
 }
 
-/** A wholesale customer's past orders (with line items) — for history + one-click reorder. */
-export async function getWholesaleOrderHistory(customerId: string) {
+/** A dealer's purchase history (with line items) — for the trade portal's History tab, "Your Orders"
+ *  and one-click reorder. Owner, Oct 2026: "dealers must be able to see their purchase history once they
+ *  log in." It used to list only the last 20 TRADE-PORTAL orders, so everything the dealer bought at the
+ *  counter (POS / estimate bills) was missing. Now: every bill on the dealer's account — linked by id or
+ *  by the same phone — newest first. `total` is the bill's grand total exactly as printed (lib/orderBill),
+ *  so "Due" matches the invoice whatever channel the bill came from. */
+export async function getWholesaleOrderHistory(customerId: string, phone?: string | null) {
   const sb = supabaseServer();
-  const { data: orders } = await sb.from("orders")
-    .select("id,total,amount_paid,status,payment_ref,created_at,invoice_no, order_items(qty, product:products(sku,name))")
-    .eq("customer_id", customerId).eq("channel", "wholesale")
-    .order("created_at", { ascending: false }).limit(20);
-  return ((orders as any[]) ?? []).map((o) => ({
-    id: o.id as string, total: (o.total ?? 0) as number, amountPaid: (o.amount_paid ?? 0) as number,
+  const base = "id,total,amount_paid,status,payment_ref,created_at,invoice_no,channel,bill_type,gst_mode,customer_phone,is_backorder";
+  const digits = String(phone ?? "").replace(/\D/g, "");
+  const tail = digits.slice(-10);
+  const read = (sel: string) => Promise.all([
+    sb.from("orders").select(sel).eq("customer_id", customerId).order("created_at", { ascending: false }).limit(150),
+    tail.length >= 8
+      ? sb.from("orders").select(sel).ilike("customer_phone", `%${tail}`).order("created_at", { ascending: false }).limit(150)
+      : Promise.resolve({ data: [] as any[], error: null }),
+  ]);
+  // Colour per line where the database can embed the variant; otherwise the plain product line.
+  let [byId, byPhone] = await read(`${base}, order_items(qty, product:products(sku,name), variant:variants(sku,color))`);
+  if ((byId as any).error || (byPhone as any).error) [byId, byPhone] = await read(`${base}, order_items(qty, product:products(sku,name))`);
+  const seen = new Set<string>();
+  const orders = [...(((byId as any).data as any[]) ?? []), ...(((byPhone as any).data as any[]) ?? [])]
+    .filter((o) => (seen.has(o.id) ? false : (seen.add(o.id), true)))
+    .filter((o) => !o.is_backorder)
+    .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
+    .slice(0, 150);
+  return orders.map((o) => ({
+    id: o.id as string, total: billGrandPaise(o), amountPaid: (o.amount_paid ?? 0) as number,
     status: (o.status ?? "placed") as string, paymentRef: (o.payment_ref ?? null) as string | null,
     created_at: o.created_at as string, invoice_no: (o.invoice_no ?? null) as string | null,
-    items: ((o.order_items as any[]) ?? []).map((it) => ({ sku: it.product?.sku as string, name: it.product?.name as string, qty: it.qty as number })).filter((x) => x.sku),
+    channel: (o.channel ?? "") as string,
+    items: ((o.order_items as any[]) ?? []).map((it) => ({
+      sku: (it.variant?.sku ?? it.product?.sku) as string,
+      name: `${it.product?.name ?? ""}${it.variant?.color ? ` – ${it.variant.color}` : ""}` as string,
+      qty: it.qty as number,
+    })).filter((x) => x.sku),
   }));
 }
 
@@ -1305,7 +1368,7 @@ export async function getStockMovements(opts: { page?: number; pageSize?: number
   const pageSize = opts.pageSize ?? 30;
   const page = Math.max(1, opts.page ?? 1);
   let query = sb.from("stock_adjustments")
-    .select("id,product_id,variant_id,delta,kind,source,reason,ref_id,sku,created_at,created_by, product:products(sku,name), variant:variants(color,qty)", { count: "exact" });
+    .select("id,product_id,variant_id,delta,kind,source,reason,ref_id,sku,created_at,created_by, product:products(sku,name,base_wholesale), variant:variants(color,qty)", { count: "exact" });
   // "Adjustments" = everything changed by hand (see lib/stockRecord) — manual rows carry a kind guessed
   // from their reason, so a plain kind = 'adjustment' match found nothing.
   if (opts.kind === "adjustment") query = query.or(MANUAL_ADJUSTMENT_OR);
@@ -1371,6 +1434,9 @@ export async function getStockMovements(opts: { page?: number; pageSize?: number
     r.price = r.ref_id && r.product_id
       ? (priceBy.get(priceKey(r.ref_id, r.product_id, r.variant_id ?? null)) ?? priceBy.get(priceKey(r.ref_id, r.product_id, null)) ?? null)
       : null;
+    // Hand-made changes have no document price — value them at the piece's cost so the register
+    // shows "−2 × ₹32 = −₹64" (owner, Oct 2026: adjustment record in rupees for the year-end tally).
+    if (r.price == null && isManualRow(r)) { r.rate = ratePaise(r); r.value = valuePaise(r); }
   }
   return { rows, total: count ?? 0, page, pageSize };
 }
@@ -3030,7 +3096,7 @@ export async function getActivityLog(limit = 60) {
 // ---------- CRM + abandoned carts + SEO ----------
 export async function getCustomers() {
   const sb = supabaseServer();
-  const { data } = await sb.from("orders").select("customer_name,customer_phone,total,bill_type,gst_mode,status,is_backorder,cod_hold,created_at");
+  const { data } = await sb.from("orders").select("customer_name,customer_phone,total,bill_type,gst_mode,channel,status,is_backorder,cod_hold,created_at");
   const map = new Map<string, { name: string; phone: string | null; orders: number; spent: number; last: string }>();
   for (const o of (data as any[]) ?? []) {
     const name = (o.customer_name ?? "").trim(); if (!name) continue;
@@ -3040,7 +3106,7 @@ export async function getCustomers() {
     if (o.status === "cancelled" || o.status === "refunded" || o.is_backorder === true || o.cod_hold === true) continue;
     const t = o.total ?? 0;
     // Inclusive-GST bills already contain the tax in `total`; only exclusive bills add 3% on top.
-    const grand = o.bill_type === "cash" || o.gst_mode === "inclusive" ? Math.round(t / 100) * 100 : Math.round((t + Math.round(t * 0.03)) / 100) * 100;
+    const grand = billGrandPaise(o);
     const c = map.get(name) ?? { name, phone: o.customer_phone ?? null, orders: 0, spent: 0, last: o.created_at };
     c.orders++; c.spent += grand; if (o.created_at > c.last) c.last = o.created_at; if (!c.phone) c.phone = o.customer_phone ?? null;
     map.set(name, c);

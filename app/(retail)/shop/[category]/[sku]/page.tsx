@@ -1,7 +1,7 @@
 // ISR: each product page is edge-cached and refreshed in the background, so repeat views load instantly
 // instead of re-rendering on the server every time. Its data is already wrapped in unstable_cache below,
 // and edits/stock changes bust it immediately via the "storefront" tag.
-export const revalidate = 300;
+export const revalidate = 3600;
 import type { Metadata } from "next";
 import { unstable_cache } from "next/cache";
 import Link from "next/link";
@@ -57,7 +57,7 @@ const loadProductPage = unstable_cache(
     return { p, formula, reviews };
   },
   ["shop-product-core-v2"],
-  { revalidate: 180, tags: ["storefront"] },
+  { revalidate: 3600, tags: ["storefront"] },
 );
 
 /** The "you may also like" rail, cached on its own so a slow or empty rail never sits inside — or
@@ -65,7 +65,7 @@ const loadProductPage = unstable_cache(
 const loadRelated = unstable_cache(
   async (sku: string, n: number) => getRecommendations(sku, n).catch(() => [] as any[]),
   ["shop-product-related-v1"],
-  { revalidate: 180, tags: ["storefront"] },
+  { revalidate: 3600, tags: ["storefront"] },
 );
 
 /** How long the page will wait for the related rail before rendering without it.
@@ -237,6 +237,17 @@ export default async function ProductPage(props: Params) {
           <p className="text-xs text-muted mt-1">Inclusive of all taxes · You save {formatPaise(o.savings)}</p>
 
           <BuyBox variants={variantsForBuy} waText={waText} waHref={waHref} item={{ sku: p.sku, name: p.name, price: o.price, category: catSlug, qty: (p as any).qty }} />
+          {(p as any).more_designs && (
+            // Owner, Oct 2026: "More designs" pieces come in more colours than the representative photo.
+            <div className="mt-4 rounded-xl border border-gold/50 bg-gold/10 px-4 py-3 text-sm text-ink">
+              <p className="font-medium text-gold-dark">🎨 Available in more colours than shown</p>
+              <p className="mt-0.5 text-xs text-ink/80 leading-relaxed">
+                This design comes in more colours than the representative picture, so the colour you receive may differ.
+                {(p as any).more_designs_note ? ` ${(p as any).more_designs_note}` : ""} Please check at our store, or{" "}
+                <a href={waHref} target="_blank" rel="noopener noreferrer" className="text-emerald underline underline-offset-2">ask us on WhatsApp</a> to see the colours available.
+              </p>
+            </div>
+          )}
 
           <div className="mt-7 border-t border-sand pt-5 space-y-2 text-ink/80 leading-relaxed">
             {content.description.split("\n").map((line) => line.trim()).filter(Boolean).map((line, i) => {

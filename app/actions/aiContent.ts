@@ -1,6 +1,7 @@
 "use server";
 /** AI product-page content generation (Listing Agent). Explicit button only — never on render. */
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
+import { preferredTitle } from "@/lib/content.base";
 import { supabaseServer } from "@/lib/supabase/server";
 import { getProductBySku, getPublishedProducts } from "@/lib/supabase/queries";
 import { generateProductContent, generateTitleOptions, fallbackProductContent } from "@/lib/ai/listingAgent";
@@ -39,7 +40,15 @@ async function fetchProductImage(p: any): Promise<{ imageBase64?: string; imageM
     // could never finish AND leave time for the model — it just guaranteed the request died with
     // nothing to show. Failing fast returns {} and the caller writes copy from the fields instead,
     // which is a worse title but an actual answer. (Applies to every "read the photo" path here.)
-    const r = await fetch(pick.path, { signal: AbortSignal.timeout(4_000) });
+    // Ask for a ~800px copy where the host can resize (Supabase Pro / Cloudinary): a full-size photo is
+    // several MB, and uploading that to the model was part of why replies missed the 10 s limit.
+    const small = /\/storage\/v1\/object\/public\//.test(pick.path)
+      ? pick.path.replace("/storage/v1/object/public/", "/storage/v1/render/image/public/") + (pick.path.includes("?") ? "&" : "?") + "width=800&quality=75&resize=contain"
+      : /res\.cloudinary\.com\/[^/]+\/image\/upload\//.test(pick.path) && !/\/upload\/[a-z]_/.test(pick.path)
+        ? pick.path.replace("/image/upload/", "/image/upload/w_800,q_75,f_jpg/")
+        : null;
+    let r = small ? await fetch(small, { signal: AbortSignal.timeout(3_000) }).catch(() => null as any) : null;
+    if (!r?.ok || !/^image\//.test(r.headers.get("content-type") ?? "")) r = await fetch(pick.path, { signal: AbortSignal.timeout(4_000) });
     if (!r.ok) return {};
     const imageMime = r.headers.get("content-type") || "image/jpeg";
     const imageBase64 = Buffer.from(await r.arrayBuffer()).toString("base64");
@@ -66,6 +75,8 @@ async function fetchProductImage(p: any): Promise<{ imageBase64?: string; imageM
  *      model must never overwrite good copy with a template.
  */
 const GEN_BUDGET_MS = 8_000;
+/** Admin note added to a product when the AI writes its page — remove it once the page is checked. */
+const AI_NOTE = "AI page – check";
 const within = <T,>(p: Promise<T>, ms: number): Promise<T | null> =>
   ms <= 0 ? Promise.resolve(null)
     : Promise.race([p.catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), ms))]);
@@ -86,23 +97,59 @@ export async function generateContentAction(sku: string, keywords?: string[]): P
     keywords: (keywords ?? []).map((k) => k.trim()).filter(Boolean),
   };
 
-  const img = (await within(fetchProductImage(p), Math.min(2_500, left() - 3_000))) ?? {};
-  let res = img.imageBase64
-    ? await within(generateProductContent({ ...fields, imageBase64: img.imageBase64, imageMime: img.imageMime } as any, { visionFirst: true }), left() - 2_500)
+  // Start the fast text-only model AT ONCE and, in parallel, read the photo and ask the vision model.
+  // Use the vision answer if it lands in time (better: it has seen the piece), else the text one.
+  // (Before: vision got ~5 s, then text only the ~2 s left — so on any slow minute both missed.)
+  const errors: string[] = [];
+  const onLog = (e: any) => { if (e && e.ok === false && e.error) errors.push(`${e.provider}: ${String(e.error).slice(0, 140)}`); };
+  const isReal = (r: any) => r && r.provider !== "deterministic";
+  const textP = generateProductContent(fields as any, { visionFirst: false, timeoutMs: Math.max(1_500, left() - 900), onLog }).catch(() => null);
+  const img = (await within(fetchProductImage(p), Math.min(2_500, left() - 4_500))) ?? {};
+  const visionP = img.imageBase64
+    ? generateProductContent({ ...fields, imageBase64: img.imageBase64, imageMime: img.imageMime } as any,
+        { visionFirst: true, imageDetail: "low", timeoutMs: Math.max(1_500, left() - 1_200), onLog }).catch(() => null)
     : null;
-  if (!res) res = await within(generateProductContent(fields as any, { visionFirst: false }), left() - 500);
+  let res: Awaited<ReturnType<typeof generateProductContent>> | null = null;
+  if (visionP) { const v = await within(visionP, left() - 1_200); if (isReal(v)) res = v; }
+  if (!res) { const t = await within(textP, left() - 500); if (isReal(t)) res = t; }
   if (!res) {
     if ((p as any).generated_content?.title) {
-      return { ok: false, sku, error: "The AI took too long — the existing page was kept. Try again in a minute." };
+      // Keep good copy rather than overwrite it with a template — and say WHY nothing came back.
+      const why = errors.length ? ` (${[...new Set(errors)].join("; ")})` : "";
+      return { ok: false, sku, error: errors.length
+        ? `The AI service returned an error, so the existing page was kept${why}.`
+        : "The AI took too long — the existing page was kept. Try again in a minute." };
     }
     res = fallbackProductContent(fields as any);
   }
   const { content, provider, fallbackUsed } = res;
   content.title = stripCode(content.title, p.sku) || content.title;
-  const { error } = await sb.from("products").update({ generated_content: content }).eq("id", p.id);
+  // The shop's own sub-category / category is the truth for "what is this" — the model sometimes
+  // reads a photo of a hair choti on a bride as a "Necklace Set" (Oct 2026). Pin specs.Category to it.
+  const shopType = ((p as any).subcategory?.name || p.category?.name || "").trim();
+  if (shopType && !/^(jewell?ery|all|others?|misc\w*)$/i.test(shopType)) {
+    content.specs = { ...(content.specs ?? {}), Category: shopType };
+  }
+  // Mark who wrote it, so the store can show the "written with AI" note on AI pages only.
+  content.source = provider === "template" ? "template" : "ai";
+  content.generatedAt = new Date().toISOString();
+  // Owner, Oct 2026: flag AI-written pages with an admin NOTE (never shown to customers) so staff can
+  // find them, check type/polish, and remove the note once the page is corrected.
+  // Read the notes fresh (getProductBySku may not select them) so existing notes are never wiped.
+  const { data: cur } = await sb.from("products").select("admin_tags").eq("id", p.id).maybeSingle();
+  const tags: string[] = Array.isArray((cur as any)?.admin_tags) ? (cur as any).admin_tags : [];
+  const admin_tags = content.source === "ai" && !tags.some((t) => /^ai page/i.test(t)) ? [...tags, AI_NOTE] : tags;
+  // Owner, Oct 2026: "AI title generate krke publish kiya, storefront par name update nahi hua." The trade
+  // portal, POS and product cards show products.name — so when the name is still only a code
+  // ("RRE5327"), the AI title becomes the name too. A real name the owner typed is never replaced.
+  const renamed = content.source === "ai" && !preferredTitle({ name: p.name, sku: p.sku }) && !!content.title?.trim();
+  const patch: Record<string, any> = { generated_content: content, admin_tags };
+  if (renamed) patch.name = content.title.trim().slice(0, 140);
+  const { error } = await sb.from("products").update(patch).eq("id", p.id);
   if (error) return { ok: false, sku, error: error.message };
   revalidatePath(`/shop/${p.category.slug}/${sku}`);
   revalidatePath("/admin/catalogue");
+  if (renamed) { revalidateTag("storefront"); revalidateTag("trade-catalog"); revalidatePath("/trade"); }
   return { ok: true, sku, provider, fallbackUsed, title: content.title };
 }
 
@@ -157,13 +204,15 @@ export async function suggestProductTitleAction(input: { name: string; category?
   }
 }
 
-export async function suggestProductTitlesAction(input: { name: string; category?: string; keywords?: string[]; sku?: string; count?: number }): Promise<{ ok: boolean; titles?: string[]; provider?: string; usedImage?: boolean; error?: string }> {
+export async function suggestProductTitlesAction(input: { name: string; category?: string; keywords?: string[]; sku?: string; count?: number }): Promise<{ ok: boolean; titles?: string[]; provider?: string; usedImage?: boolean; notes?: string[]; error?: string }> {
   if (!(await requirePerm("catalog.edit"))) return { ok: false, error: "not permitted" };
   const name = (input.name ?? "").trim();
   const skuStr = (input.sku ?? "").trim();
+  const t0 = Date.now();
   try {
     let subcategoryName: string | undefined, styleName: string | undefined, polishes: string[] = [];
     let imageBase64: string | undefined, imageMime: string | undefined;
+    let avoidTitles: string[] = [];
     if (input.sku) {
       const p = await getProductBySku(input.sku);
       if (p) {
@@ -173,19 +222,31 @@ export async function suggestProductTitlesAction(input: { name: string; category
           const { data: st } = await supabaseServer().from("styles").select("name").eq("id", (p as any).style_id).maybeSingle();
           styleName = (st as any)?.name;
         }
-        const img = await fetchProductImage(p);
+        // Titles other designs of the same sub-category already carry, so the AI names what is different.
+        const subId = (p as any).subcategory_id;
+        const [img0, sib] = await Promise.all([
+          within(fetchProductImage(p), 2_500),
+          subId ? within(Promise.resolve(supabaseServer().from("products").select("name,sku").eq("subcategory_id", subId).neq("sku", p.sku).order("created_at", { ascending: false }).limit(40)), 1_500) : Promise.resolve(null),
+        ]);
+        const img = img0 ?? {} as any;
         imageBase64 = img.imageBase64; imageMime = img.imageMime;
+        avoidTitles = (((sib as any)?.data as any[]) ?? []).map((r) => preferredTitle({ name: r.name, sku: r.sku })).filter(Boolean) as string[];
       }
     }
-    const { titles, provider, usedImage } = await generateTitleOptions({
+    const { titles, provider, usedImage, errors } = await generateTitleOptions({
+      avoidTitles,
       name: nameForAi(name, skuStr), sku: input.sku || name, categoryName: input.category,
       subcategoryName, styleName, polishes, colors: [],
       keywords: (input.keywords ?? []).map((k) => k.trim()).filter(Boolean),
       imageBase64, imageMime,
-    } as any, Math.min(4, Math.max(3, input.count ?? 4)));
+    } as any, Math.min(4, Math.max(3, input.count ?? 4)), Math.max(3_000, 9_000 - (Date.now() - t0)));
     const clean = titles.map((t) => stripCode(t, skuStr) || t).filter(Boolean);
-    if (!clean.length) return { ok: false, error: "Couldn't suggest titles — try adding a photo or a keyword." };
-    return { ok: true, titles: clean, provider, usedImage };
+    if (!clean.length || provider === "deterministic") {
+      return { ok: false, error: `The AI didn't answer, so no titles were suggested${errors.length ? ` (${errors.join("; ")})` : ""}. Try again in a minute.` };
+    }
+    // `notes` = why any model did not answer (e.g. "openai: 429 quota") — shown under the titles so a
+    // dead API key / used-up credit is visible instead of silently falling back to a weaker model.
+    return { ok: true, titles: clean, provider, usedImage, notes: errors };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Could not suggest titles" };
   }

@@ -122,16 +122,18 @@ export default async function AdminCatalogue({ searchParams }: { searchParams: {
           <tbody>
             {rows.length === 0 && <tr><td colSpan={6} className="p-4 text-muted">No products match.</td></tr>}
             {rows.map((p: any) => {
+              const title = listingTitle(p);
               const o = liveOffer(p.base_wholesale, formula);
               const wholesaleRate = resolvePrices(p.base_wholesale, formula, overridesOf(p)).wholesaleRate;
               return (
                 <CatalogueRow
                   key={p.id}
                   p={{
-                    id: p.id, sku: p.sku, name: listingTitle(p), status: p.status,
+                    id: p.id, sku: p.sku, name: p.name, status: p.status,
                     image: p.image ?? null, categoryName: p.category?.name ?? "", categorySlug: p.category?.slug ?? "all",
                     qty: p.qty ?? 0, priceLabel: formatPaise(o.price), offerPct: o.offerPct, hasOffer: o.hasOffer,
                     hasAi: !!(p.generated_content && p.generated_content.title), variants: p.variants ?? [],
+                    shownTitle: title === p.name ? null : title,
                     adminTags: p.admin_tags ?? [], wholesaleLabel: formatPaise(wholesaleRate),
                     moreDesigns: !!p.more_designs,
                   }}

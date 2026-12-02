@@ -1,7 +1,7 @@
 "use server";
 import {revalidateTag,  revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { orderReceivable, returnCreditsByOrder } from "@/lib/supabase/queries";
+import { orderReceivable, returnCreditsByOrder, attachInvoiceGrand } from "@/lib/supabase/queries";
 import { supabaseServer } from "@/lib/supabase/server";
 import { requirePerm, getSession } from "@/lib/auth";
 import { getPricingFormula } from "@/lib/supabase/queries";
@@ -19,7 +19,12 @@ function paymentInstant(date?: string | null): { iso: string } | { error: string
   const todayIst = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
   if (d > todayIst) return { error: "The date can't be in the future." };
   if (d < "2015-01-01") return { error: "That date is too far back." };
-  return { iso: d === todayIst ? new Date().toISOString() : new Date(`${d}T12:00:00+05:30`).toISOString() };
+  if (d === todayIst) return { iso: new Date().toISOString() };
+  // Noon IST on that day, plus the current minute:second, so two receipts entered for the same past
+  // day stay two separate entries in the ledger (and either can be deleted on its own).
+  const now = new Date();
+  const mm = String(now.getUTCMinutes()).padStart(2, "0"), ss = String(now.getUTCSeconds()).padStart(2, "0");
+  return { iso: new Date(`${d}T12:${mm}:${ss}+05:30`).toISOString() };
 }
 
 /**
@@ -81,7 +86,7 @@ export async function receiveCustomerPaymentAction(input: {
   }
 
   // ---- CREDIT: money received. Oldest open bill first, as before. ----
-  const sel = "id,invoice_no,total,amount_paid,bill_type,gst_mode,status,pay_cash,pay_bank,created_at";
+  const sel = "id,invoice_no,total,amount_paid,bill_type,gst_mode,status,pay_cash,pay_bank,created_at,channel";
   const byId = input.customerId ? await sb.from("orders").select(sel).eq("customer_id", input.customerId).order("created_at", { ascending: true }).limit(200) : { data: [] as any[] };
   const byPhone = input.phone ? await sb.from("orders").select(sel).eq("customer_phone", input.phone).order("created_at", { ascending: true }).limit(200) : { data: [] as any[] };
   const seen = new Set<string>();
@@ -89,6 +94,7 @@ export async function receiveCustomerPaymentAction(input: {
     .filter((o) => (seen.has(o.id) ? false : (seen.add(o.id), true)))
     .filter((o) => o.status !== "cancelled")
     .sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
+  await attachInvoiceGrand(orders as any[]); // dealer bills: GST already inside the total
 
   const credits = await returnCreditsByOrder(orders.map((o) => o.id));
   const openDue = orders.reduce((s, o) => s + orderReceivable(o, credits.get(o.id) ?? 0), 0);
