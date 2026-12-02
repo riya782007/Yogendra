@@ -289,7 +289,10 @@ const photoReply = titleReply.extend({
     visibleWork: z.array(z.string()).optional(),
     includedPieces: z.array(z.string()).optional(),
     designDetails: z.array(z.string()).optional(),
-  }),
+    stoneColours: z.array(z.string()).optional(),
+    pearls: z.string().optional(),
+    look: z.string().optional(),
+  }).passthrough(),
 });
 
 type TitleProvider = { name: string; chat: typeof openaiChat; model?: string };
@@ -327,20 +330,27 @@ export async function generateTitleOptions(p: ProductLike & { titleProductType?:
     currentName: p.name,
     confirmedSpecs: p.keywords,
     sharedPolish: polish.length === 1 ? polish[0] : undefined,
+    variantColours: [...new Set(p.colors ?? [])].slice(0, 12),
   };
   // Exact stone or plating claims come from catalogue data. A photo can show the look and motif,
   // but similar stone-setting styles and materials are easy to confuse from appearance alone.
   const confirmed = [facts.category, facts.subcategory, facts.style, facts.sharedPolish, ...(p.keywords ?? [])].join(" ");
   const verifiedWords = new Set(confirmed.toLowerCase().match(/[a-z]+/g) ?? []);
   const confirmsAd = /\b(?:american[\s-]+diamonds?|a\.?d\.?)\b/i.test(confirmed);
+  // Owner, Dec 2026: "same image — ChatGPT par itne ache titles aa rahe hain, why can't you do this?"
+  // ChatGPT gave "Multicolour Victorian Stone Necklace Set with Matching Earrings"; the strict rules here
+  // (no colours, no "with", 9 words max, house name stripped) could only produce "Victorian Setting Round
+  // Zircon Necklace". Titles are now written the way ChatGPT writes marketplace titles, and keep the
+  // shop's girl-name prefix ("Bhoomi …") the owner uses on every listing.
   const rules = [
-    `Write ${n} distinct search titles, ordered best first, in Title Case. Use 4–5 keyword concepts (e.g. Traditional / Peacock Design / American Diamond / Necklace Set), up to 9 words and 72 characters. End with the product type a buyer searches for.`,
-    `For example, if the catalogue confirms American Diamond and the photo shows a peacock necklace set: "Traditional Peacock Design American Diamond Necklace Set".`,
-    `Lead with distinctive, durable design facts: motif, shape, and confirmed craft. No variant colours, SKU, house name, brand, filler, occasion phrases or "with …" lists. Include a finish only if sharedPolish confirms it for the design.`,
+    `Write ${n} distinct marketplace SEO titles (Myntra / Amazon / Meesho), best first, in Title Case — exactly the way ChatGPT answers "analyse the image and share the best title for online platforms".`,
+    `Each title: 6–13 words, under 100 characters. Pack real search words: stone colour (say "Multicolour" when the stones are several colours), the stone / work style (Victorian, Kundan, Polki, American Diamond, Pearl, Zircon, Meenakari, Temple, Oxidised…), motif or shape (Peacock, Floral, Choker, Layered, Long…), the product type (Necklace Set, Earrings…), and "with Matching Earrings" / "with Maang Tikka" etc. when those pieces are part of the set. An occasion or style word (Traditional, Bridal, Wedding, Festive, Ethnic, Royal, Antique) may lead.`,
+    `Examples of the style: "Multicolour Victorian Stone Necklace Set with Matching Earrings", "Traditional Multicolour Kundan Pearl Necklace Set for Women", "Victorian Style Multicolour Gemstone Necklace and Earring Set", "Traditional Bridal Kundan Polki Pearl Choker Necklace Set with Maang Tikka and Nath".`,
+    `Do NOT write a brand, SKU, person's name or filler words (elegant, stunning, beautiful, premium, exclusive, statement). Name a finish (gold tone, rose gold, oxidised…) only if sharedPolish confirms it. When several colour variants exist (variantColours), describe the design — use "Multicolour" for mixed stones, never one variant's colour.`,
     kind
-      ? `The product being sold is "${kind}". Describe only that item, even if the model wears other jewellery. A hair accessory or choti never includes earrings, necklaces or chokers.`
+      ? `The product being sold is "${kind}". Describe that item (and only pieces of the same set), even if the model wears other jewellery. A hair accessory or choti never includes earrings, necklaces or chokers.`
       : `Identify only the single photographed product being sold. If the photo is ambiguous, set productType to "Unknown".`,
-    `Only claim specific materials or plating when confirmed by catalogue facts. If confirmed as American Diamond or AD, write "American Diamond" and do not substitute Kundan or Polki based on appearance.`,
+    `If the catalogue confirms American Diamond / AD, do not call it Kundan or Polki.`,
   ].join("\n");
 
   const matchesType = (value: string, allowed: string[]) => {
@@ -350,26 +360,31 @@ export async function generateTitleOptions(p: ProductLike & { titleProductType?:
   };
 
   const houseNames = new Set(DIVA_NAMES.map((name) => name.toLowerCase()));
+  // The girl-name prefix the owner's listings carry ("Bhoomi Necklace"): keep the one already on the
+  // product, else the stable one for this SKU.
+  const firstWord = (p.name ?? "").trim().split(/\s+/)[0] ?? "";
+  const houseName = houseNames.has(firstWord.toLowerCase()) ? firstWord : pickDivaName(((p as any).sku as string) || p.name || "");
+  const distinctColours = new Set(variantColours);
+  const multi = (w: string) => /^multi[\s-]*colou?r(ed)?$/.test(w);
   const clean = (candidates: string[], allowed: string[]) => candidates.flatMap((candidate) => {
-    let words = cleanTitleWords(candidate).split(/\s+/);
-    if (houseNames.has(words[0]?.toLowerCase())) words = words.slice(1);
-    const title = words.join(" ").replace(/\bad\b/gi, "American Diamond");
+    let words = cleanTitleWords(candidate, true).replace(/[|•–—:]+/g, " ").replace(/\s{2,}/g, " ").trim().split(/\s+/);
+    while (words.length && houseNames.has(words[0]?.toLowerCase())) words = words.slice(1);
+    const title = words.join(" ").replace(/\bAD\b/g, "American Diamond").replace(/,\s*$/, "");
     const tokens = titleWords(title);
     const finishes = finishesIn(title);
-    // Rose gold is a finish, so only accept it when confirmed by the shared polish.
-    const colourCheck = titleWords(title.toLowerCase().replace(/\brose[\s-]+gold\b/g, ""));
-    const phrase = ` ${colourCheck.join(" ")} `;
-    if (words.length < 3 || title.split(/\s+/).length > 9 || title.length > 72
-      || !/^[a-z][a-z\s'-]*$/i.test(title) || /\b(with|for|by|other accessories|blythe\s*diva)\b/i.test(title)
-      || colourCheck.some((word) => colourWords.has(word))
-      || variantColours.some((colour) => phrase.includes(` ${colour} `))
+    const phrase = ` ${titleWords(title.toLowerCase().replace(/\brose[\s-]+gold\b/g, "")).join(" ")} `;
+    if (words.length < 3 || words.length > 15 || title.length > 110
+      || !/^[a-z][a-z\s',&-]*$/i.test(title) || /\b(other accessories|blythe\s*diva)\b/i.test(title)
+      // One variant's colour can't title a design sold in several colours; "Multicolour" can.
+      || (distinctColours.size > 1 && ([...distinctColours].some((colour) => !multi(colour) && phrase.includes(` ${colour} `))
+        || titleWords(title).some((w) => colourWords.has(w) && !/^(multicolou?r(ed)?|colou?r)$/.test(w))))
       || finishes.some((finish) => !stableFinishes.includes(finish))
-      || (/\bamerican diamonds?\b/i.test(title) && !confirmsAd)
+      || (/\bamerican diamonds?\b/i.test(title) && !confirmsAd && !(reading?.data.observations.visibleWork ?? []).some((w) => /american|\bad\b|cz|zircon/i.test(w)))
       || (confirmsAd && /\b(kundan|polki)\b/i.test(title) && !/\b(kundan|polki)\b/i.test(confirmed))
       || (/\b(?:plated|sterling|carat|karat|genuine|natural)\b/i.test(title)
         && !tokens.filter((word) => /^(plated|sterling|carat|karat|genuine|natural)$/.test(word)).every((word) => verifiedWords.has(word)))
       || !matchesType(title, allowed)) return [];
-    return [title];
+    return [`${houseName} ${title}`];
   });
 
   const errors: string[] = [];
@@ -407,10 +422,10 @@ export async function generateTitleOptions(p: ProductLike & { titleProductType?:
   if (p.imageBase64) {
     const readBudget = Math.min(4_500, Math.max(0, budgetMs - 1_500));
     const prompt = [
-      "First inspect the jewellery in the photo. Ignore the person, clothes and background. Identify the selected piece using the catalogue facts. Record its silhouette, visible motif (e.g. peacock), setting appearance, and any pieces clearly belonging to the same set. Omit uncertain observations and stone colours.",
+      "First inspect the jewellery in the photo like an expert Indian jeweller. Ignore the person, clothes and background. Identify the selected piece using the catalogue facts. Record: shape / silhouette, motifs, visibleWork (Victorian, Kundan, Polki, American Diamond, Zircon, Pearl, Meenakari, Temple, Oxidised…), stoneColours (\"multicolour\" if several), pearls, includedPieces (necklace, matching earrings, maang tikka, nath, ring…), look (traditional / bridal / festive / western) and designDetails.",
       `Catalogue facts: ${JSON.stringify(facts)}`,
       rules,
-      'Return {"observations":{"productType":"...","shape":"...","motifs":[],"visibleWork":[],"includedPieces":[],"designDetails":[]},"titles":["..."]}.',
+      'Return {"observations":{"productType":"...","shape":"...","motifs":[],"visibleWork":[],"stoneColours":[],"pearls":"...","includedPieces":[],"look":"...","designDetails":[]},"titles":["..."]}.',
     ].join("\n");
     if (readBudget > 0 && readers.length) {
       // The first valid photo reading leaves the most time for the writing pass.
