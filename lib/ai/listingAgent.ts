@@ -344,9 +344,10 @@ export async function generateTitleOptions(p: ProductLike & { titleProductType?:
   // shop's girl-name prefix ("Bhoomi …") the owner uses on every listing.
   const rules = [
     `Write ${n} distinct marketplace SEO titles (Myntra / Amazon / Meesho), best first, in Title Case — exactly the way ChatGPT answers "analyse the image and share the best title for online platforms".`,
-    `Each title: 6–13 words, under 100 characters. Pack real search words: stone colour (say "Multicolour" when the stones are several colours), the stone / work style (Victorian, Kundan, Polki, American Diamond, Pearl, Zircon, Meenakari, Temple, Oxidised…), motif or shape (Peacock, Floral, Choker, Layered, Long…), the product type (Necklace Set, Earrings…), and "with Matching Earrings" / "with Maang Tikka" etc. when those pieces are part of the set. An occasion or style word (Traditional, Bridal, Wedding, Festive, Ethnic, Royal, Antique) may lead.`,
-    `Examples of the style: "Multicolour Victorian Stone Necklace Set with Matching Earrings", "Traditional Multicolour Kundan Pearl Necklace Set for Women", "Victorian Style Multicolour Gemstone Necklace and Earring Set", "Traditional Bridal Kundan Polki Pearl Choker Necklace Set with Maang Tikka and Nath".`,
-    `Do NOT write a brand, SKU, person's name or filler words (elegant, stunning, beautiful, premium, exclusive, statement). Name a finish (gold tone, rose gold, oxidised…) only if sharedPolish confirms it. When several colour variants exist (variantColours), describe the design — use "Multicolour" for mixed stones, never one variant's colour.`,
+    `Each title: 6–13 words, under 100 characters. Pack real search words: stone colour (only when the catalogue has a single colour — see below), the stone / work style (Victorian, Kundan, Polki, American Diamond, Pearl, Zircon, Meenakari, Temple, Oxidised…), motif or shape (Peacock, Floral, Choker, Layered, Long…), the product type (Necklace Set, Earrings…), and "with Matching Earrings" / "with Maang Tikka" etc. when those pieces are part of the set. An occasion or style word (Traditional, Bridal, Wedding, Festive, Ethnic, Royal, Antique) may lead.`,
+    `Examples of the STYLE only (other pieces — never copy their words unless they are true for THIS photo): "Multicolour Victorian Stone Necklace Set with Matching Earrings", "Traditional Kundan Pearl Necklace Set with Maang Tikka", "Temple Design Peacock Choker Set with Jhumka Earrings", "Traditional Bridal Kundan Polki Pearl Choker Necklace Set with Maang Tikka and Nath".`,
+    `Name the stone work you actually see: Kundan (gold-foil set glass stones), Polki (flat uncut), Victorian (dark antique setting with many small stones), American Diamond / Zircon (sparkling cut CZ), Temple, Meenakari, Pearl. If unsure between two, use the one the catalogue facts mention, else a neutral word like "Stone".`,
+    `Do NOT write a brand, SKU, person's name or filler words (elegant, stunning, beautiful, premium, exclusive, statement). Name a finish (gold tone, rose gold, oxidised…) only if sharedPolish confirms it. When the catalogue lists more than one variant colour (variantColours), the photo shows only ONE of them, so do not name a stone colour — describe work, shape, motif and pieces instead. "Multicolour" is allowed only if the stones in the photo really are many colours AND variantColours includes a multi-colour variant (or there are no colour variants).`,
     kind
       ? `The product being sold is "${kind}". Describe that item (and only pieces of the same set), even if the model wears other jewellery. A hair accessory or choti never includes earrings, necklaces or chokers.`
       : `Identify only the single photographed product being sold. If the photo is ambiguous, set productType to "Unknown".`,
@@ -377,7 +378,9 @@ export async function generateTitleOptions(p: ProductLike & { titleProductType?:
       || !/^[a-z][a-z\s',&-]*$/i.test(title) || /\b(other accessories|blythe\s*diva)\b/i.test(title)
       // One variant's colour can't title a design sold in several colours; "Multicolour" can.
       || (distinctColours.size > 1 && ([...distinctColours].some((colour) => !multi(colour) && phrase.includes(` ${colour} `))
-        || titleWords(title).some((w) => colourWords.has(w) && !/^(multicolou?r(ed)?|colou?r)$/.test(w))))
+        || titleWords(title).some((w) => colourWords.has(w) && !/^colou?r$/.test(w)
+          // "Multicolour" is fine only when one of the variants IS the multicolour one.
+          && !(/^multicolou?r(ed)?$/.test(w) && [...distinctColours].some((c) => /multi/.test(c))))))
       || finishes.some((finish) => !stableFinishes.includes(finish))
       || (/\bamerican diamonds?\b/i.test(title) && !confirmsAd && !(reading?.data.observations.visibleWork ?? []).some((w) => /american|\bad\b|cz|zircon/i.test(w)))
       || (confirmsAd && /\b(kundan|polki)\b/i.test(title) && !/\b(kundan|polki)\b/i.test(confirmed))
