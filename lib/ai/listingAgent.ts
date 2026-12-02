@@ -356,7 +356,9 @@ export async function generateTitleOptions(p: ProductLike & { titleProductType?:
 
   const matchesType = (value: string, allowed: string[]) => {
     const types = typesIn(value);
-    return types.some((type) => allowed.includes(type))
+    // A bridal set is sold as "… Bridal Necklace Set with Maang Tikka and Nath" — the necklace is its main piece.
+    const main = allowed.includes("bridal set") ? [...allowed, "necklace"] : allowed;
+    return types.some((type) => main.includes(type))
       && types.every((type) => allowed.includes(type) || allowed.some((main) => GOES_WITH[main]?.includes(type)));
   };
 
