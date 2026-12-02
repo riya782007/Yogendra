@@ -34,6 +34,27 @@ beforeEach(() => {
 });
 
 describe("catalogue title suggestions", () => {
+  it("writes ChatGPT-style titles: Multicolour, work style and the set's pieces, with the house name first", async () => {
+    mocks.gemini.mockResolvedValue(JSON.stringify({
+      observations: { productType: "Necklace Set", visibleWork: ["Victorian", "Pearl"], stoneColours: ["multicolour"], includedPieces: ["necklace", "matching earrings"] },
+      titles: [],
+    }));
+    mocks.openai.mockImplementation(async (args) => {
+      if (args.imageBase64) throw new Error("503");
+      return JSON.stringify({ titles: [
+        "Multicolour Victorian Stone Necklace Set with Matching Earrings",
+        "Traditional Multicolour Kundan Pearl Necklace Set for Women",
+      ] });
+    });
+    mocks.groq.mockResolvedValue(JSON.stringify({ titles: ["Bhoomi Victorian Style Multicolour Gemstone Necklace and Earring Set"] }));
+    const result = await generateTitleOptions({ sku: "BSKN6023", name: "Bhoomi Necklace", categoryName: "Necklaces", colors: ["Multi"], imageBase64: "photo" });
+    expect(result.titles).toEqual([
+      "Bhoomi Multicolour Victorian Stone Necklace Set with Matching Earrings",
+      "Bhoomi Traditional Multicolour Kundan Pearl Necklace Set for Women",
+      "Bhoomi Victorian Style Multicolour Gemstone Necklace and Earring Set",
+    ]);
+  });
+
   it("reads the photo first, gives writers the selected classification, and rejects colour, wrong type and long copy", async () => {
     mocks.gemini.mockImplementation(async (args) => {
       expect(args.imageBase64).toBe(product.imageBase64);
@@ -62,7 +83,13 @@ describe("catalogue title suggestions", () => {
     mocks.groq.mockResolvedValue(JSON.stringify({ titles: [recommended, "Peacock American Diamond Pendant Necklace Set"] }));
 
     const result = await generateTitleOptions(product);
-    expect(result.titles).toEqual([recommended, "Peacock American Diamond Pendant Necklace Set"]);
+    // ChatGPT-style: a "with Matching Earrings" title is kept; a single variant colour is not; the shop's
+    // girl-name prefix (Divisha, already on the product) leads every title.
+    expect(result.titles).toEqual([
+      "Divisha Traditional Peacock Necklace Set with Matching Earrings",
+      `Divisha ${recommended}`,
+      "Divisha Peacock American Diamond Pendant Necklace Set",
+    ]);
     expect(result.usedImage).toBe(true);
     expect(result.provider).toContain("Gemini gemini-test (photo) → OpenAI gpt-test");
   });
@@ -75,7 +102,7 @@ describe("catalogue title suggestions", () => {
     });
     mocks.groq.mockRejectedValue(new Error("429"));
 
-    expect(await generateTitleOptions(product)).toMatchObject({ titles: [recommended], usedImage: true });
+    expect(await generateTitleOptions(product)).toMatchObject({ titles: [`Divisha ${recommended}`], usedImage: true });
   });
 
   it("returns an explicit failure when neither reader can analyse an attached image", async () => {
@@ -91,7 +118,7 @@ describe("catalogue title suggestions", () => {
     mocks.openai.mockResolvedValue(JSON.stringify({ titles: ["Traditional American Diamond Necklace Set"] }));
     mocks.groq.mockRejectedValue(new Error("429"));
     const result = await generateTitleOptions({ ...product, imageBase64: undefined });
-    expect(result).toMatchObject({ titles: ["Traditional American Diamond Necklace Set"], usedImage: false });
+    expect(result).toMatchObject({ titles: ["Divisha Traditional American Diamond Necklace Set"], usedImage: false });
   });
 });
 
@@ -125,7 +152,7 @@ describe("identifying the one item for sale", () => {
     mocks.groq.mockResolvedValue(JSON.stringify({ titles: ["Traditional Kundan Earrings", "Festive Kundan Hair Clip"] }));
 
     expect(await generateTitleOptions({ ...accessory, titleProductType: "Hair Accessory", keywords: ["Kundan"] })).toMatchObject({
-      titles: ["Traditional Kundan Hair Accessory", "Traditional Kundan Hair Brooch", "Festive Kundan Hair Clip"],
+      titles: ["Nashvika Traditional Kundan Hair Accessory", "Nashvika Traditional Kundan Hair Brooch", "Nashvika Festive Kundan Hair Clip"],
       usedImage: false,
     });
   });
@@ -139,7 +166,7 @@ describe("identifying the one item for sale", () => {
     mocks.groq.mockResolvedValue(JSON.stringify({ titles: ["Traditional Kundan Earrings"] }));
 
     expect(await generateTitleOptions({ ...accessory, subcategoryName: "Choti" })).toMatchObject({
-      titles: ["Traditional Kundan Choti"],
+      titles: ["Nashvika Traditional Kundan Choti"],
       usedImage: true,
     });
   });
