@@ -8,6 +8,7 @@ import { notifyOrderPlaced, sendWhatsAppText } from "@/lib/whatsapp";
 import { validateVoucher, bumpVoucherUsage } from "@/app/actions/vouchers";
 import { retailShippingPaise } from "@/lib/wholesaleShipping";
 import { isCodOrder } from "@/lib/orderPayment";
+import { revalidateStorefrontAfterSale } from "@/lib/storefrontBust";
 
 /** Cash-on-Delivery is capped at ₹5,000 (high-value COD is risky) — above this, only prepaid.
  *  (Not exported: a "use server" file may only export async functions.) */
@@ -419,7 +420,7 @@ export async function posSaleAction(input: {
   await sendPurchase({ orderId, valuePaise: total, channel: "retail", items: input.items.map((i) => ({ sku: i.sku, qty: i.qty })) });
   // A real counter sale deducts stock now (a backorder holds none), so refresh the storefront so a
   // design that just sold out drops off the shop at once.
-  if (!input.backorder) revalidateTag("storefront");
+  if (!input.backorder) revalidateStorefrontAfterSale();
   return { ok: true, orderId, total, ...(priceWarning ? { priceWarning } : {}) };
 }
 
@@ -446,7 +447,7 @@ export async function acceptStorefrontOrderAction(formData: FormData): Promise<v
     if (cErr) return; // out of stock now — leave it in the queue; the owner can reject/refund
   }
   const { error } = await sb.from("orders").update({ fulfillment: "accepted" }).eq("id", id);
-  if (isPrepaidHeld) revalidateTag("storefront"); // stock just deducted → refresh the shop
+  if (isPrepaidHeld) revalidateStorefrontAfterSale(); // stock just deducted → refresh the shop
   if (!error) {
     const { data: o } = await sb.from("orders").select("invoice_no,customer_name,customer_phone,total").eq("id", id).maybeSingle();
     const ph = (o as any)?.customer_phone;

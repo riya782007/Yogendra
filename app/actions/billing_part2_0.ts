@@ -7,6 +7,7 @@ import { requirePerm, getSession } from "@/lib/auth";
 import { getPricingFormula } from "@/lib/supabase/queries";
 import { resolvePrices, overridesOf } from "@/lib/pricing";
 import { isCodOrder } from "@/lib/orderPayment";
+import { revalidateStorefrontAfterSale } from "@/lib/storefrontBust";
 
 const OWNER_OTP = () => process.env.OWNER_OTP ?? "482913";
 export async function confirmCodAction(formData: FormData): Promise<void> {
@@ -20,7 +21,7 @@ export async function confirmCodAction(formData: FormData): Promise<void> {
   }
   const { error } = await sb.rpc("confirm_cod_order", { p_order_id: id });
   revalidatePath("/admin/cod"); revalidatePath("/admin/sales"); revalidatePath("/admin/dashboard");
-  if (!error) revalidateTag("storefront");
+  if (!error) revalidateStorefrontAfterSale();
   if (error) redirect(`/admin/cod?err=${encodeURIComponent(error.message)}`);
   redirect("/admin/cod?ok=1");
 }
