@@ -1,0 +1,79 @@
+# Nightly backup of this shop's Supabase database to Amazon S3 (Mumbai).
+# Why: the Supabase Free plan has no automatic backups. This job keeps 35 days of
+# nightly copies (the bucket deletes older ones on its own).
+#
+# Runs at 03:00 IST, when the shop is closed. It only READS the database (pg_dump);
+# it never writes to it, so billing and the website are not affected.
+#
+# Needs one repository secret: SUPABASE_DB_URL = the "Session pooler" connection
+# string from Supabase > Connect (port 5432, with the database password filled in).
+# AWS access needs no stored key: GitHub signs in to the role below with OIDC.
+#
+# Restore (into a NEW, empty project first, never straight over the live one):
+#   aws s3 cp s3://shops-db-backups-777539904420/SHOP/DATE.dump .
+#   pg_restore --no-owner --no-privileges -d "$NEW_DB_URL" DATE.dump
+
+name: Nightly database backup
+
+on:
+  schedule:
+    - cron: "30 21 * * *" # 21:30 UTC = 03:00 IST
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: db-backup
+  cancel-in-progress: false
+
+env:
+  SHOP: blythe-diva
+  BUCKET: shops-db-backups-777539904420
+  AWS_REGION: ap-south-1
+  ROLE_ARN: arn:aws:iam::777539904420:role/shops-db-backup
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check the database secret is set
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ -z "$SUPABASE_DB_URL" ]; then
+            echo "::error::Add the SUPABASE_DB_URL repository secret (Supabase > Connect > Session pooler)."
+            exit 1
+          fi
+
+      - name: Sign in to AWS (no stored keys)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Dump the database (read-only)
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          FILE="$(date -u +%F).dump"
+          echo "FILE=$FILE" >> "$GITHUB_ENV"
+          docker run --rm -e PGURL="$SUPABASE_DB_URL" -v "$PWD:/out" postgres:17 \
+            sh -c 'pg_dump "$PGURL" --format=custom --no-owner --no-privileges --schema=public --file="/out/'"$FILE"'"'
+          ls -lh "$FILE"
+
+      - name: Check the backup is complete
+        run: |
+          set -euo pipefail
+          TABLES=$(docker run --rm -v "$PWD:/out" postgres:17 pg_restore --list "/out/$FILE" | grep -c " TABLE DATA " || true)
+          echo "Tables with data in this backup: $TABLES"
+          if [ "$TABLES" -lt 10 ]; then
+            echo "::error::Backup looks incomplete ($TABLES tables)."
+            exit 1
+          fi
+
+      - name: Upload to S3
+        run: aws s3 cp "$FILE" "s3://$BUCKET/$SHOP/$FILE" --only-show-errors && echo "Saved s3://$BUCKET/$SHOP/$FILE"
