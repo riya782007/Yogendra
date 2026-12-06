@@ -9,7 +9,8 @@ export const metadata = { title: "Owner Console · Supplier ledger" };
 const card = "bg-white rounded-2xl border border-sand p-5 shadow-card";
 const inp = "rounded-xl border border-sand px-3 py-2 text-sm bg-white outline-none focus:border-emerald";
 
-export default async function SupplierLedger({ params }: { params: { id: string } }) {
+export default async function SupplierLedger(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const [data, methods] = await Promise.all([getSupplierLedger(params.id), getPaymentMethods({ activeOnly: true })]);
   if (!data) notFound();
   const payAccounts = (methods as any[]) ?? [];

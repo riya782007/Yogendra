@@ -24,7 +24,10 @@ const KINDS = [
 ];
 // Row rendering, document links and click-to-open ledger now live in <StockMovementsTable/>.
 
-export default async function StockMovements({ searchParams }: { searchParams: { page?: string; kind?: string; q?: string; from?: string; to?: string } }) {
+export default async function StockMovements(
+  props: { searchParams: Promise<{ page?: string; kind?: string; q?: string; from?: string; to?: string }> }
+) {
+  const searchParams = await props.searchParams;
   const page = parseInt(searchParams.page ?? "1", 10) || 1;
   const kind = searchParams.kind ?? "all";
   const q = searchParams.q ?? "";

@@ -19,7 +19,10 @@ import { listingTitle } from "@/lib/content";
 export const metadata = { title: "Owner Console · Catalogue" };
 const PAGE_SIZE = 25;
 
-export default async function AdminCatalogue({ searchParams }: { searchParams: { page?: string; q?: string; category?: string; sub?: string; status?: string; stock?: string } }) {
+export default async function AdminCatalogue(
+  props: { searchParams: Promise<{ page?: string; q?: string; category?: string; sub?: string; status?: string; stock?: string }> }
+) {
+  const searchParams = await props.searchParams;
   const page = parseInt(searchParams.page ?? "1", 10) || 1;
   const q = searchParams.q ?? "";
   const category = searchParams.category ?? "all";
@@ -71,8 +74,8 @@ export default async function AdminCatalogue({ searchParams }: { searchParams: {
           {canAi && <>
             <GenerateMissingAiPagesButton />
             <form action={genEmbeddings}><button className="px-4 py-2.5 text-sm font-medium rounded-full border border-emerald text-emerald hover:bg-emerald-mist transition-colors">⌖ Build recommendations</button></form>
-            <form action={fixNathOnce}><button type="submit" className="px-4 py-2.5 text-sm font-medium rounded-full border border-amber-600 text-amber-800 hover:bg-amber-50 transition-colors" title="Rewrite real nath listings with wrong specs">🪔 Fix nath specs once</button></form>
-            <form action={fixMislabeledOnce}><button type="submit" className="px-4 py-2.5 text-sm font-medium rounded-full border border-rose-600 text-rose-800 hover:bg-rose-50 transition-colors" title="Clear Nose Pin tags on necklace/earring products">🔧 Fix wrong type tags</button></form>
+            <form action={async () => { "use server"; await fixNathOnce(); }}><button type="submit" className="px-4 py-2.5 text-sm font-medium rounded-full border border-amber-600 text-amber-800 hover:bg-amber-50 transition-colors" title="Rewrite real nath listings with wrong specs">🪔 Fix nath specs once</button></form>
+            <form action={async () => { "use server"; await fixMislabeledOnce(); }}><button type="submit" className="px-4 py-2.5 text-sm font-medium rounded-full border border-rose-600 text-rose-800 hover:bg-rose-50 transition-colors" title="Clear Nose Pin tags on necklace/earring products">🔧 Fix wrong type tags</button></form>
           </>}
           <SeoTitlesButton />
         </div>

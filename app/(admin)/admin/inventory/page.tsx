@@ -22,7 +22,10 @@ function daysSince(iso: string | null) {
   return Math.floor((Date.now() - new Date(iso).getTime()) / 86400000) + "d ago";
 }
 
-export default async function Inventory({ searchParams }: { searchParams: { deadDays?: string; lowQty?: string; cls?: string; q?: string; page?: string } }) {
+export default async function Inventory(
+  props: { searchParams: Promise<{ deadDays?: string; lowQty?: string; cls?: string; q?: string; page?: string }> }
+) {
+  const searchParams = await props.searchParams;
   const deadDays = Math.max(1, parseInt(searchParams.deadDays ?? "30", 10) || 30);
   const lowQty = Math.max(0, parseInt(searchParams.lowQty ?? "2", 10) || 2);
   const cls = searchParams.cls ?? "";

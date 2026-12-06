@@ -13,7 +13,10 @@ export const metadata = { title: "My Account", robots: { index: false } };
 
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
 
-export default async function Account({ searchParams }: { searchParams: { order?: string; track?: string; o?: string; p?: string } }) {
+export default async function Account(
+  props: { searchParams: Promise<{ order?: string; track?: string; o?: string; p?: string }> }
+) {
+  const searchParams = await props.searchParams;
   const id = searchParams.order?.trim();
   const lookupKey = searchParams.o?.trim();
   const lookupPhone = searchParams.p?.trim();

@@ -42,7 +42,11 @@ function timeAgo(iso: string) {
   return `${d}d ago`;
 }
 
-export default async function ProductPage({ params, searchParams }: { params: { sku: string }; searchParams: { tab?: string; ret?: string } }) {
+export default async function ProductPage(
+  props: { params: Promise<{ sku: string }>; searchParams: Promise<{ tab?: string; ret?: string }> }
+) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   // Return the "← Catalogue" arrow to the exact page/filters the owner came from (only trust internal
   // catalogue URLs), so a save-and-back never dumps him on page 1.
   const backHref = (searchParams.ret && /^\/admin\/catalogue(\?|$)/.test(searchParams.ret)) ? searchParams.ret : "/admin/catalogue";

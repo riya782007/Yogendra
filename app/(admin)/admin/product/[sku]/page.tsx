@@ -21,7 +21,8 @@ function Stat({ label, value, accent }: { label: string; value: string; accent?:
   );
 }
 
-export default async function Product360({ params }: { params: { sku: string } }) {
+export default async function Product360(props: { params: Promise<{ sku: string }> }) {
+  const params = await props.params;
   const sku = params.sku.toUpperCase();
   const [p, stats, formula] = await Promise.all([getProductBySku(sku), getProductSalesStats(sku), getPricingFormula()]);
   if (!p) notFound();

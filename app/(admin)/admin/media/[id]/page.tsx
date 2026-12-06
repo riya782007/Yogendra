@@ -9,7 +9,8 @@ import { GeminiStudio } from "@/components/admin/GeminiStudio";
 
 export const metadata = { title: "Owner Console · Product Photos" };
 
-export default async function StudioPage({ params }: { params: { id: string } }) {
+export default async function StudioPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   if (!(await requirePerm("catalog.ai")) && !(await requirePerm("catalog.view"))) redirect("/admin/dashboard?denied=photos");
   const data = await getStudioData(params.id);
   if (!data) notFound();

@@ -11,7 +11,11 @@ import { EstimateEditor } from "@/components/admin/EstimateEditor";
 
 export const metadata = { title: "Estimate / Quotation" };
 
-export default async function EstimateDetailPage({ params, searchParams }: { params: { id: string }; searchParams?: { billerror?: string } }) {
+export default async function EstimateDetailPage(
+  props: { params: Promise<{ id: string }>; searchParams?: Promise<{ billerror?: string }> }
+) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   // When "Bill · GST/Cash" fails (e.g. a line is out of stock) billEstimateAction redirects back
   // here with ?billerror=… — surface it loudly instead of silently returning to the estimate, which
   // made a stock-blocked bill look like "nothing happened / it won't convert".

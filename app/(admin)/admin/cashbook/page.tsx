@@ -12,7 +12,10 @@ const inp = "rounded-xl border border-sand px-3 py-2 text-sm bg-white outline-no
 type Move = { date: string; label: string; link: string | null; cash: number; bank: number; method: string | null };
 type Tender = "all" | "cash" | "bank";
 
-export default async function CashBook({ searchParams }: { searchParams: { tender?: string; from?: string; to?: string } }) {
+export default async function CashBook(
+  props: { searchParams: Promise<{ tender?: string; from?: string; to?: string }> }
+) {
+  const searchParams = await props.searchParams;
   const tender: Tender = searchParams.tender === "cash" ? "cash" : searchParams.tender === "bank" ? "bank" : "all";
   const from = (searchParams.from ?? "").trim();
   const to = (searchParams.to ?? "").trim();

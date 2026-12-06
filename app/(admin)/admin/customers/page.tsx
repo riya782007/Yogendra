@@ -24,7 +24,10 @@ const waLink = (phone: string, msg: string) => {
   return d.length === 10 ? `https://wa.me/91${d}?text=${encodeURIComponent(msg)}` : "";
 };
 
-export default async function Customers({ searchParams }: { searchParams: { q?: string; type?: string; page?: string; period?: string; target?: string; band?: string; delerror?: string; merged?: string } }) {
+export default async function Customers(
+  props: { searchParams: Promise<{ q?: string; type?: string; page?: string; period?: string; target?: string; band?: string; delerror?: string; merged?: string }> }
+) {
+  const searchParams = await props.searchParams;
   const delError = searchParams.delerror?.trim();
   const mergedN = searchParams.merged ? parseInt(searchParams.merged, 10) || 0 : null;
   const q = searchParams.q ?? "";

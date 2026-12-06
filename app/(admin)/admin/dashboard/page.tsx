@@ -36,7 +36,10 @@ function Tile({ label, children, sub, accent, icon, bar }: { label: string; chil
   );
 }
 
-export default async function Dashboard({ searchParams }: { searchParams: { preset?: string; from?: string; to?: string; denied?: string } }) {
+export default async function Dashboard(
+  props: { searchParams: Promise<{ preset?: string; from?: string; to?: string; denied?: string }> }
+) {
+  const searchParams = await props.searchParams;
   const custom = !!(searchParams.from && searchParams.to);
   const preset = PRESETS.find((p) => p.key === searchParams.preset)?.key ?? (custom ? "custom" : "month");
   // Interpret the picked dates as IST (the business runs in India). Without a fixed offset

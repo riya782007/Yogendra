@@ -33,7 +33,7 @@ async function loadCatalogueBaseSafe(slug: string) {
     ["category-base-v1", slug],
     { tags: ["storefront"], revalidate: 3600 },
   )().catch(() => null);
-  return cached ?? await loadCatalogueBaseUncached(slug);
+  return cached ?? (await loadCatalogueBaseUncached(slug));
 }
 import { supabaseServer } from "@/lib/supabase/server";
 import { ProductCard } from "@/components/site/ProductCard";
@@ -44,7 +44,8 @@ import { FiltersPanel } from "@/components/site/FiltersPanel";
 import { liveOffer } from "@/lib/offers";
 import { matchesCategorySlug, categoryRef } from "@/lib/shopCatalog";
 
-export async function generateMetadata({ params }: { params: { slug: string } }): Promise<Metadata> {
+export async function generateMetadata(props: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const params = await props.params;
   const name = params.slug.charAt(0).toUpperCase() + params.slug.slice(1);
   return {
     title: `${name} — Artificial Jewellery`,
@@ -60,7 +61,9 @@ type SP = { sort?: string; min?: string; max?: string; stock?: string; sub?: str
 // and made scrolling stutter. 48 per page keeps the DOM small and scrolling smooth.
 const PAGE_SIZE = 48;
 
-export default async function CategoryPage({ params, searchParams }: { params: { slug: string }; searchParams: SP }) {
+export default async function CategoryPage(props: { params: Promise<{ slug: string }>; searchParams: Promise<SP> }) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const sb = supabaseServer();
   const { products, formula, allCats, allPromos } = await loadCatalogueBaseSafe(params.slug);
   const cat = allCats.find((c) => c.slug === params.slug)

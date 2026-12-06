@@ -6,7 +6,8 @@ import { RecoverCartView } from "@/components/site/RecoverCartView";
 /** Rich link preview so WhatsApp/social show a real product PHOTO (not just the link) when the owner
  *  shares this recovery link — the owner asked for images, and a link preview image is what a text
  *  WhatsApp message can display. Uses the first item's photo. */
-export async function generateMetadata({ params }: { params: { id: string } }) {
+export async function generateMetadata(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const sb = supabaseServer();
   const { data } = await sb.from("abandoned_carts").select("items").eq("id", params.id).maybeSingle();
   const items = (((data as any)?.items ?? []) as any[]).filter((i) => i?.sku);
@@ -38,7 +39,8 @@ export async function generateMetadata({ params }: { params: { id: string } }) {
  * over WhatsApp; the customer opens it, their exact cart is restored, and they're taken to checkout to
  * pay. Only the items are used here — no customer contact details are exposed on the page.
  */
-export default async function RecoverCartPage({ params }: { params: { id: string } }) {
+export default async function RecoverCartPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const { data } = await supabaseServer()
     .from("abandoned_carts")
     .select("*")

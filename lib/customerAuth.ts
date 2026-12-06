@@ -5,7 +5,7 @@ import "server-only";
  * without the server secret. Read it anywhere with getCustomerSession(); set/clear it only from a
  * Server Action (Next only allows cookie writes there).
  */
-import { cookies } from "next/headers";
+import { cookies, type UnsafeUnwrappedCookies } from "next/headers";
 import crypto from "crypto";
 
 const COOKIE = "bd_customer";
@@ -27,7 +27,7 @@ export type CustomerSession = { phone: string };
 
 /** The signed-in shopper, or null. Safe to call in any server component. */
 export function getCustomerSession(): CustomerSession | null {
-  const raw = cookies().get(COOKIE)?.value;
+  const raw = (cookies() as unknown as UnsafeUnwrappedCookies).get(COOKIE)?.value;
   if (!raw) return null;
   const [phone, expS, mac] = raw.split(".");
   if (!phone || !expS || !mac) return null;
@@ -44,10 +44,10 @@ export function getCustomerSession(): CustomerSession | null {
 export function setCustomerSession(phone: string): void {
   const exp = Date.now() + TTL_DAYS * 86400000;
   const value = `${phone}.${exp}.${sign(phone, exp)}`;
-  cookies().set(COOKIE, value, { httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: TTL_DAYS * 86400 });
+  (cookies() as unknown as UnsafeUnwrappedCookies).set(COOKIE, value, { httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: TTL_DAYS * 86400 });
 }
 
 /** Clear the session cookie (call from a Server Action only). */
 export function clearCustomerSession(): void {
-  cookies().set(COOKIE, "", { httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: 0 });
+  (cookies() as unknown as UnsafeUnwrappedCookies).set(COOKIE, "", { httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: 0 });
 }

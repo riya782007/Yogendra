@@ -9,7 +9,10 @@ export const metadata = { title: "Owner Console · Purchases" };
 const PAGE_SIZE = 25;
 const sel = "rounded-xl border border-sand bg-white px-3 py-2 text-sm outline-none focus:border-emerald";
 
-export default async function Purchases({ searchParams }: { searchParams: { page?: string; q?: string; supplier?: string; from?: string; to?: string } }) {
+export default async function Purchases(
+  props: { searchParams: Promise<{ page?: string; q?: string; supplier?: string; from?: string; to?: string }> }
+) {
+  const searchParams = await props.searchParams;
   const page = parseInt(searchParams.page ?? "1", 10) || 1;
   const q = searchParams.q ?? "";
   const supplier = searchParams.supplier ?? "all";

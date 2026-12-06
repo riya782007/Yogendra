@@ -4,7 +4,7 @@ import { code128 } from "@/lib/barcode";
 export function Barcode({ value, height = 44, unit = 1.5 }: { value: string; height?: number; unit?: number }) {
   const { widths, modules } = code128(value);
   const w = modules * unit;
-  const rects: JSX.Element[] = [];
+  const rects: React.JSX.Element[] = [];
   let x = 0;
   widths.forEach((width, i) => {
     if (i % 2 === 0) rects.push(<rect key={i} x={x} y={0} width={width * unit} height={height} fill="#000" />);

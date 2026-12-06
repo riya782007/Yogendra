@@ -9,7 +9,8 @@ export const metadata = { title: "Search", robots: { index: false } };
 
 const SEARCH_CAP = 60; // a broad query can match thousands — cap the render so the page stays fast.
 
-export default async function Search({ searchParams }: { searchParams: { q?: string } }) {
+export default async function Search(props: { searchParams: Promise<{ q?: string }> }) {
+  const searchParams = await props.searchParams;
   const q = searchParams.q ?? "";
   const { results, formula } = await searchProducts(q);
   const shown = results.slice(0, SEARCH_CAP);

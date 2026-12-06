@@ -20,7 +20,8 @@ const LABEL_CHIP: Record<string, string> = {
   blue: "bg-blue-50 text-blue-700", ink: "bg-ink/10 text-ink",
 };
 
-export default async function Categories({ searchParams }: { searchParams: { q?: string } }) {
+export default async function Categories(props: { searchParams: Promise<{ q?: string }> }) {
+  const searchParams = await props.searchParams;
   const sb = supabaseServer();
   const [tree, labels, { data: prods }, styleRows] = await Promise.all([
     getCategoryTree(),

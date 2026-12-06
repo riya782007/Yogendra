@@ -7,7 +7,8 @@ import { OrderTimeline } from "@/components/site/OrderTimeline";
 
 export const metadata = { title: "Order confirmed" };
 
-export default async function OrderConfirm({ params }: { params: { id: string } }) {
+export default async function OrderConfirm(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const data = await getOrder(params.id);
   if (!data) notFound();
   const { order, items } = data;

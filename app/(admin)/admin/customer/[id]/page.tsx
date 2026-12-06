@@ -12,7 +12,8 @@ import { deleteLedgerEntryAction } from "@/app/actions/payments";
 
 export const metadata = { title: "Owner Console · Customer" };
 
-export default async function CustomerDetail({ params }: { params: { id: string } }) {
+export default async function CustomerDetail(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const data = await getCustomerById(params.id);
   if (!data) notFound();
   const { customer: c, orders, totalSpent, orderCount, outstanding, creditAdjustment } = data;

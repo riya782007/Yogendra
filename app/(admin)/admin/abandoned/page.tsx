@@ -10,7 +10,8 @@ import { BulkWhatsAppButton } from "@/components/admin/BulkWhatsAppButton";
 
 export const metadata = { title: "Owner Console · Abandoned Carts" };
 
-export default async function Abandoned({ searchParams }: { searchParams?: { q?: string } }) {
+export default async function Abandoned(props: { searchParams?: Promise<{ q?: string }> }) {
+  const searchParams = await props.searchParams;
   const q = (searchParams?.q ?? "").trim();
   const carts = await getAbandonedCarts({ search: q || undefined });
   const recoverable = carts.filter((c: any) => !c.recovered).reduce((s: number, c: any) => s + (c.total ?? 0), 0);

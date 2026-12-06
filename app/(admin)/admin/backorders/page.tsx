@@ -13,7 +13,8 @@ const CH_STYLE: Record<string, string> = {
   pos: "bg-blue-100 text-blue-700",
 };
 
-export default async function Backorders({ searchParams }: { searchParams?: { err?: string; ok?: string } }) {
+export default async function Backorders(props: { searchParams?: Promise<{ err?: string; ok?: string }> }) {
+  const searchParams = await props.searchParams;
   const sb = supabaseServer();
   const { data, error } = await sb
     .from("orders")

@@ -5,7 +5,10 @@ import { EstimatesTable } from "@/components/admin/EstimatesTable";
 
 export const metadata = { title: "Owner Console · Estimates" };
 
-export default async function Estimates({ searchParams }: { searchParams: { holderror?: string; q?: string; tab?: string } }) {
+export default async function Estimates(
+  props: { searchParams: Promise<{ holderror?: string; q?: string; tab?: string }> }
+) {
+  const searchParams = await props.searchParams;
   const holdError = searchParams?.holderror?.trim();
   const q = (searchParams?.q ?? "").trim();
   const tab = (searchParams?.tab ?? "").trim();
