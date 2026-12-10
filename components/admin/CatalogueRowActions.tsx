@@ -2,6 +2,7 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui/Toast";
+import { Thumb } from "@/components/admin/Thumb";
 import { uploadProductImageAction } from "@/app/actions/media";
 import { setProductVisibilityResultAction } from "@/app/actions/catalog";
 import { compressImage } from "@/lib/image";
@@ -59,7 +60,7 @@ export function CatalogueRowActions({
     <div className="flex flex-col items-start gap-1.5 w-[88px]">
       <div className="relative w-16 h-20 rounded-lg overflow-hidden border border-sand bg-cream">
         {image
-          ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={image} alt={sku} className="w-full h-full object-cover" />
+          ? <Thumb src={image} alt={sku} />
           : <div className="w-full h-full flex items-center justify-center text-center text-[9px] leading-tight text-muted px-1">No image yet</div>}
       </div>
 
