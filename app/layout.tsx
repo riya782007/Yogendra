@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 import { Analytics } from "@/components/Analytics";
 import { ToastProvider } from "@/components/ui/Toast";
+import { MediaFallback } from "@/components/MediaFallback";
 
 export const metadata: Metadata = {
   title: { default: "Blythe Diva — Premium Artificial Jewellery", template: "%s | Blythe Diva" },
@@ -22,7 +23,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: "document.documentElement.classList.add('js')" }} />
         <Analytics />
       </head>
-      <body><ToastProvider>{children}</ToastProvider></body>
+      <body><ToastProvider>{children}</ToastProvider><MediaFallback /></body>
     </html>
   );
 }
