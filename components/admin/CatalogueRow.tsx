@@ -3,6 +3,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { CatalogueRowActions } from "@/components/admin/CatalogueRowActions";
 import { GeneratePhotoButton } from "@/components/admin/GeneratePhotoButton";
+import { Thumb } from "@/components/admin/Thumb";
 import { GenerateAiPageButton } from "@/components/admin/GenerateAiPageButtons";
 import { DeleteProductButton } from "@/components/admin/DeleteProductButton";
 import { ProductTags } from "@/components/admin/ProductTags";
@@ -49,7 +50,7 @@ export function CatalogueRow({
         <td className="p-2">
           <div className="w-11 h-14 rounded-lg overflow-hidden border border-sand bg-cream">
             {p.image
-              ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={p.image} alt={p.sku} className="w-full h-full object-cover" />
+              ? <Thumb src={p.image} alt={p.sku} small />
               : <div className="w-full h-full flex items-center justify-center text-center text-[8px] leading-tight text-muted px-0.5">No image</div>}
           </div>
         </td>
