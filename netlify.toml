@@ -23,3 +23,13 @@
 
 [[plugins]]
   package = "@netlify/plugin-nextjs"
+
+# Photos are served by the Cloudflare Worker bd-media.kborse702.workers.dev. Some Indian ISPs block
+# *.workers.dev, so on those connections the photos never arrive (Dec 2026: the owner's shop PC). The
+# admin falls back to this same-site path, which Netlify fetches from the Worker. /api/ is outside the
+# middleware matcher, so the admin host rewrite does not touch it. Used only when the direct load fails.
+[[redirects]]
+  from = "/api/media/*"
+  to = "https://bd-media.kborse702.workers.dev/storage/v1/object/public/:splat"
+  status = 200
+  force = true
