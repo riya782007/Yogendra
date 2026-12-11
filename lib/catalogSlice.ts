@@ -30,10 +30,17 @@ async function byIds<T>(ids: string[], build: (sb: ReturnType<typeof supabaseSer
   for (const sb of supabaseReadClients()) {
     const batch: T[] = [];
     let failed = false;
-    for (let i = 0; i < ids.length; i += 200) {
-      const { data, error } = await build(sb, ids.slice(i, i + 200));
-      if (error) { failed = true; break; }
-      batch.push(...((data as T[]) ?? []));
+    // PostgREST returns at most 1000 rows per request, and 200 designs can have more than 1000 colour
+    // rows — the extra rows were silently dropped, so some cards lost their photo (Ramya Mint HEB1009,
+    // Dec 2026). Each chunk is now read page by page in a stable order.
+    outer: for (let i = 0; i < ids.length; i += 200) {
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await (build(sb, ids.slice(i, i + 200)) as any).order("id").range(from, from + 999);
+        if (error) { failed = true; break outer; }
+        const rows = (data as T[]) ?? [];
+        batch.push(...rows);
+        if (rows.length < 1000) break;
+      }
     }
     if (!failed) { out.push(...batch); if (out.length) return out; }
   }
@@ -136,9 +143,16 @@ async function coversFor(ids: string[]): Promise<Map<string, string>> {
       if (!imgBy.has(r.product_id)) imgBy.set(r.product_id, r.path);
     }
     const vimgs = await byIds(ids, (sb, chunk) => sb.from("variants").select("product_id,image_paths,qty").in("product_id", chunk));
+    const firstPhoto = (v: any) => ((v.image_paths as string[]) ?? []).find((x) => typeof x === "string" && x.startsWith("http"));
     for (const v of vimgs as any[]) {
       if (imgBy.has(v.product_id) || (v.qty ?? 0) <= 0) continue;
-      const u = ((v.image_paths as string[]) ?? []).find((x) => typeof x === "string" && x.startsWith("http"));
+      const u = firstPhoto(v);
+      if (u) imgBy.set(v.product_id, u);
+    }
+    // Still nothing (only a sold-out colour was photographed): a real photo beats a letter placeholder.
+    for (const v of vimgs as any[]) {
+      if (imgBy.has(v.product_id)) continue;
+      const u = firstPhoto(v);
       if (u) imgBy.set(v.product_id, u);
     }
   } catch { /* cards still render without photos */ }
