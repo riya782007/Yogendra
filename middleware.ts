@@ -74,6 +74,11 @@ export function middleware(req: NextRequest) {
   } else if (host === ADMIN_HOST && !path.startsWith("/admin") && !isAuthPath) {
     path = "/admin" + (path === "/" ? "" : path); rewritten = true;
   }
+  // The store home is /shop. Redirect "/" here, at the edge: app/page.tsx's redirect() was cached by the CDN
+  // as an empty page that only moved on once the JavaScript loaded, so blythediva.com sat blank (Dec 2026).
+  if (!rewritten && path === "/") {
+    const url = req.nextUrl.clone(); url.pathname = "/shop"; return NextResponse.redirect(url, 307);
+  }
   // Keep the sections apart: the trade subdomain must never expose /admin, and vice-versa.
   if (host === TRADE_HOST && path.startsWith("/admin")) {
     const url = req.nextUrl.clone(); url.pathname = "/trade"; url.search = ""; return NextResponse.redirect(url);
