@@ -13,7 +13,6 @@
  * Verifying the signature server-side before placing the order is the whole security point:
  * the browser can't fake a paid order.
  */
-import { revalidateTag } from "next/cache";
 import { supabaseServer } from "@/lib/supabase/server";
 import { getPricingFormula } from "@/lib/supabase/queries";
 import { resolvePrices } from "@/lib/pricing";
@@ -22,6 +21,7 @@ import { notifyOrderPlaced } from "@/lib/whatsapp";
 import { sendPurchase } from "@/lib/ga4";
 import { validateVoucher, bumpVoucherUsage } from "@/app/actions/vouchers";
 import { retailShippingPaise } from "@/lib/wholesaleShipping";
+import { revalidateStorefrontAfterSale } from "@/lib/storefrontBust";
 
 type CartItem = { sku: string; qty: number; color?: string };
 type Customer = { name: string; phone: string; address: string; pincode?: string; city?: string };
@@ -189,7 +189,7 @@ async function finalizeOnlineOrder(args: {
 
   // A paid online order deducts stock, so a design that just sold out must drop off the cached
   // storefront right away (covers both the browser-confirm and webhook finalise paths).
-  revalidateTag("storefront");
+  revalidateStorefrontAfterSale();
 
   await sendPurchase({ orderId, valuePaise: total, channel: "retail", items: items.map((i) => ({ sku: i.sku, qty: i.qty })) }).catch(() => {});
   await notifyOrderPlaced({

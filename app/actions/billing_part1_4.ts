@@ -1,5 +1,5 @@
 "use server";
-import {revalidateTag,  revalidatePath } from "next/cache";
+import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { orderReceivable, returnCreditsByOrder } from "@/lib/supabase/queries";
 import { supabaseServer } from "@/lib/supabase/server";
@@ -7,6 +7,7 @@ import { requirePerm, getSession } from "@/lib/auth";
 import { getPricingFormula } from "@/lib/supabase/queries";
 import { resolvePrices, overridesOf } from "@/lib/pricing";
 import { isCodOrder } from "@/lib/orderPayment";
+import { revalidateStorefrontAfterSale } from "@/lib/storefrontBust";
 
 const OWNER_OTP = () => process.env.OWNER_OTP ?? "482913";
 /** Park an estimate ON HOLD and RESERVE its stock — the committed pieces are set aside for a regular
@@ -33,7 +34,7 @@ export async function fulfillBackorderAction(formData: FormData): Promise<void> 
   // the bill into the sales record. The old flag-flip skipped all of that.
   const { error } = await supabaseServer().rpc("fulfill_backorder", { p_order_id: id });
   revalidatePath("/admin/backorders"); revalidatePath("/admin/sales"); revalidatePath("/admin/dashboard");
-  if (!error) revalidateTag("storefront"); // stock moves on fulfilment → refresh the shop
+  if (!error) revalidateStorefrontAfterSale(); // stock moves on fulfilment → refresh the shop
   if (error) redirect(`/admin/backorders?err=${encodeURIComponent(error.message)}`);
   redirect("/admin/backorders?ok=1");
 }

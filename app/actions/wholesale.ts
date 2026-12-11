@@ -9,6 +9,7 @@ import { getPricingFormula } from "@/lib/supabase/queries";
 import { sendWhatsAppText } from "@/lib/whatsapp";
 import { wholesaleShippingPaise, WHOLESALE_COD_FEE_PAISE } from "@/lib/wholesaleShipping";
 import { GST_RATE } from "@/lib/business";
+import { revalidateStorefrontAfterSale } from "@/lib/storefrontBust";
 
 const COOKIE = { httpOnly: true, sameSite: "lax" as const, secure: true, path: "/", maxAge: 60 * 60 * 12 };
 
@@ -393,7 +394,7 @@ async function placeWholesaleCore(
   revalidatePath("/admin/sales"); revalidatePath("/admin/dashboard");
   // A PREPAID wholesale order deducts the same shared stock, so a design that just sold out must also
   // drop off the retail shop. (A COD order is only held — its refresh happens when the owner confirms it.)
-  if (!opts?.cod) revalidateTag("storefront");
+  if (!opts?.cod) revalidateStorefrontAfterSale();
   return { ok: true, orderId, total };
 }
 
