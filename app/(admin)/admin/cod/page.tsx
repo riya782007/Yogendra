@@ -16,7 +16,10 @@ export const metadata = { title: "Owner Console · COD Orders" };
  * customer has received and paid, hits "Confirm dispatched & received" — only then does stock move,
  * revenue post, and the bill join Sales. Refused / no-answer orders can be cancelled (nothing to unwind).
  */
-export default async function CodOrders({ searchParams }: { searchParams?: { err?: string; ok?: string; cancelled?: string } }) {
+export default async function CodOrders(
+  props: { searchParams?: Promise<{ err?: string; ok?: string; cancelled?: string }> }
+) {
+  const searchParams = await props.searchParams;
   const sb = supabaseServer();
   const { data } = await sb
     .from("orders")

@@ -20,7 +20,7 @@ import { ProductCard } from "@/components/site/ProductCard";
 
 // Next.js type-checks a page's props and allows ONLY params/searchParams, so `preview` cannot be
 // declared here. It is read off the props object at runtime instead — see ProductPage below.
-type Params = { params: { category: string; sku: string } };
+type Params = { params: Promise<{ category: string; sku: string }> };
 
 // Cache the product page's data per-SKU (3 min). getRecommendations scans the catalogue, so rendering
 // this uncached re-ran heavy queries on every product view. Edits refresh within the window / "storefront" tag.
@@ -87,7 +87,8 @@ function withBudget<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
   ]);
 }
 
-export async function generateMetadata({ params }: Params): Promise<Metadata> {
+export async function generateMetadata(props: Params): Promise<Metadata> {
+  const params = await props.params;
   // Reuse the cached per-SKU load (was an extra uncached read that also forced the page to render
   // dynamically on every visit).
   const p = (await loadProductPage(params.sku))?.p;
@@ -97,7 +98,8 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 }
 
 export default async function ProductPage(props: Params) {
-  const { params } = props;
+  // Next 15 passes params as a Promise; the admin preview passes a plain object. Await handles both.
+  const params = await props.params;
   // Set ONLY by the admin preview route (app/(admin)/admin/preview/[sku]/page.tsx), which checks
   // the staff session first and passes it in code. Next.js never puts `preview` on a page's props,
   // so a customer typing this URL can never turn it on.

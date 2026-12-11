@@ -6,7 +6,11 @@ import { ProductManager } from "@/components/admin/ProductManager";
 
 export const metadata = { title: "Owner Console · Product Management" };
 
-export default async function ProductManagePage({ params, searchParams }: { params: { id: string }; searchParams: { tab?: string } }) {
+export default async function ProductManagePage(
+  props: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string }> }
+) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   if (!(await requirePerm("catalog.view"))) redirect("/admin/dashboard?denied=products");
   const data = await getProductForPim(params.id);
   if (!data) notFound();

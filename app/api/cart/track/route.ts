@@ -23,7 +23,7 @@ export async function POST(req: Request) {
     const city = (body?.city ?? "").toString().trim().slice(0, 80) || null;
     const channel = (body?.channel ?? "").toString().trim().toLowerCase() === "wholesale" ? "wholesale" : "retail";
 
-    const jar = cookies();
+    const jar = await cookies();
     let sid = jar.get(SID)?.value;
     if (!sid) {
       sid = randomUUID();

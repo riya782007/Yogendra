@@ -10,7 +10,10 @@ const PAGE_SIZE = 25;
 
 const KIND_STYLE: Record<string, string> = { supplier: "bg-emerald-mist text-emerald-dark", vendor: "bg-gold/15 text-gold-dark" };
 
-export default async function Suppliers({ searchParams }: { searchParams: { q?: string; kind?: string; city?: string; page?: string } }) {
+export default async function Suppliers(
+  props: { searchParams: Promise<{ q?: string; kind?: string; city?: string; page?: string }> }
+) {
+  const searchParams = await props.searchParams;
   const q = searchParams.q ?? "";
   const kind = searchParams.kind ?? "all";
   const city = searchParams.city ?? "all";

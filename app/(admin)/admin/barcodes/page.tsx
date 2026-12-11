@@ -4,7 +4,8 @@ import { BarcodeSheet } from "@/components/admin/BarcodeSheet";
 
 export const metadata = { title: "Owner Console · Barcodes" };
 
-export default async function Barcodes({ searchParams }: { searchParams?: { sku?: string; skus?: string } }) {
+export default async function Barcodes(props: { searchParams?: Promise<{ sku?: string; skus?: string }> }) {
+  const searchParams = await props.searchParams;
   // Products AND every colour/size variant — each with its own SKU + price (Pillar 11).
   const list = await getLabelItems();
   // Deep link: `?sku=ABC` for one design, `?skus=A,B,C` for a batch. DIVA uses this to act on

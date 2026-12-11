@@ -21,7 +21,8 @@ function waDigits(phone?: string | null): string {
   return "";
 }
 
-export default async function ReturnNotePage({ params }: { params: { id: string } }) {
+export default async function ReturnNotePage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const data = await getReturnNote(params.id);
   if (!data) notFound();
   const { ret, billRef, billHref, supplier, lines } = data;

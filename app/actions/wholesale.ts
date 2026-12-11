@@ -95,7 +95,7 @@ export async function wholesaleLoginAction(formData: FormData) {
     .limit(50);
   const match = ((data as any[]) ?? []).find((c) => samePhone(c.phone, entered));
   if (!match) redirect("/trade/login?error=1");
-  cookies().set("bd_wholesale", match.id, COOKIE);
+  (await cookies()).set("bd_wholesale", match.id, COOKIE);
   redirect("/trade");
 }
 
@@ -126,7 +126,7 @@ export async function signInApprovedDealerAction(phone: string): Promise<boolean
       .limit(50);
     const match = ((data as any[]) ?? []).find((c) => samePhone(c.phone, entered));
     if (!match) return false;
-    cookies().set("bd_wholesale", match.id, COOKIE);
+    (await cookies()).set("bd_wholesale", match.id, COOKIE);
     return true;
   } catch {
     return false;
@@ -134,7 +134,7 @@ export async function signInApprovedDealerAction(phone: string): Promise<boolean
 }
 
 export async function wholesaleLogoutAction() {
-  cookies().set("bd_wholesale", "", { httpOnly: true, path: "/", maxAge: 0 });
+  (await cookies()).set("bd_wholesale", "", { httpOnly: true, path: "/", maxAge: 0 });
   redirect("/trade/login");
 }
 
@@ -282,7 +282,7 @@ export async function placeGuestWholesaleOrderAction(
     customerId = (created as any).id;
   }
   // Sign them into the trade session so history / reorder work without a separate login.
-  cookies().set("bd_wholesale", customerId, COOKIE);
+  (await cookies()).set("bd_wholesale", customerId, COOKIE);
   // Save the delivery address on the dealer's account too (best-effort — column set may vary).
   await (sb.from("customers") as any).update({ address: fullAddress, pincode }).eq("id", customerId).then(() => {}, () => {});
 

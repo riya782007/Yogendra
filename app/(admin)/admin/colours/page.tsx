@@ -27,7 +27,8 @@ function arrange<T extends { value: string; count: number }>(rows: T[], q: strin
   return out;
 }
 
-export default async function ColoursPage({ searchParams }: { searchParams: { q?: string; sort?: string } }) {
+export default async function ColoursPage(props: { searchParams: Promise<{ q?: string; sort?: string }> }) {
+  const searchParams = await props.searchParams;
   const { color, size, polish } = await getOptionMaster();
   const q = searchParams.q ?? "";
   const sort = (SORTS.find((s) => s.key === (searchParams.sort ?? ""))?.key ?? "default") as SortKey;

@@ -14,7 +14,8 @@ import { recordPaymentAction, setDocTypeAction, saveOrderNoteAction, setBillType
 
 export const metadata = { title: "Invoice" };
 
-export default async function Invoice({ params }: { params: { id: string } }) {
+export default async function Invoice(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const data = await getOrder(params.id);
   // Returns recorded AGAINST this bill (credit notes + per-line movements) — surfaced right on the
   // bill so nobody accidentally records the same return twice or misses that one already happened.

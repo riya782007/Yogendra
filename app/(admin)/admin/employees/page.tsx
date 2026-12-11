@@ -20,7 +20,8 @@ function rangeFor(period: string): { from?: string; to?: string; label: string }
   return { from, label: now.toLocaleDateString("en-IN", { month: "long", year: "numeric" }) };
 }
 
-export default async function EmployeesPage({ searchParams }: { searchParams: { period?: string; emp?: string } }) {
+export default async function EmployeesPage(props: { searchParams: Promise<{ period?: string; emp?: string }> }) {
+  const searchParams = await props.searchParams;
   // STAFF MODULE IS OWNER-ONLY: sales attribution, per-person earnings and the full ledger are
   // sensitive — staff must not see each other's numbers.
   const session = getSession();

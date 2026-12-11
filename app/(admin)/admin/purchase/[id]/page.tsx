@@ -10,7 +10,11 @@ import { supabaseServer } from "@/lib/supabase/server";
 
 export const metadata = { title: "Owner Console · Purchase" };
 
-export default async function PurchaseDetail({ params, searchParams }: { params: { id: string }; searchParams?: { saved?: string; msg?: string } }) {
+export default async function PurchaseDetail(
+  props: { params: Promise<{ id: string }>; searchParams?: Promise<{ saved?: string; msg?: string }> }
+) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const data = await getPurchaseById(params.id);
   if (!data) notFound();
   const { purchase: p, items, deletionPending, suppliers, products } = data;

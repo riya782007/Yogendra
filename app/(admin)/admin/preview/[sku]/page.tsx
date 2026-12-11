@@ -23,7 +23,8 @@ import ProductPage from "@/app/(retail)/shop/[category]/[sku]/page";
 
 export const metadata = { title: "Owner Console · Preview" };
 
-export default async function AdminProductPreview({ params }: { params: { sku: string } }) {
+export default async function AdminProductPreview(props: { params: Promise<{ sku: string }> }) {
+  const params = await props.params;
   // Same gate as the catalogue itself: if you may not view the catalogue, this is a 404 to you.
   const session = getSession();
   if (!session.authed || !can(session, "catalog.view")) notFound();
@@ -86,7 +87,7 @@ export default async function AdminProductPreview({ params }: { params: { sku: s
       {/* ProductPage's declared props are params-only (Next.js requires that of a page), so the
           preview flag is handed over through this cast. The page reads it at runtime. */}
       <CartProvider>
-        {await (ProductPage as unknown as (p: { params: { category: string; sku: string }; preview: true }) => Promise<JSX.Element>)({
+        {await (ProductPage as unknown as (p: { params: { category: string; sku: string }; preview: true }) => Promise<React.JSX.Element>)({
           params: { category, sku },
           preview: true,
         })}

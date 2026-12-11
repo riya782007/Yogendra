@@ -1,5 +1,5 @@
 import "server-only";
-import { cookies } from "next/headers";
+import { cookies, type UnsafeUnwrappedCookies } from "next/headers";
 import { supabaseServer } from "@/lib/supabase/server";
 
 /** Owner gets full access; staff get a per-role scoped session. */
@@ -16,7 +16,7 @@ export type Session = {
 
 /** Read the current session from cookies (set at login). Synchronous, no DB. */
 export function getSession(): Session {
-  const c = cookies();
+  const c = (cookies() as unknown as UnsafeUnwrappedCookies);
   const s = c.get("bd_session")?.value;
   const isOwner = s === OWNER_TOKEN();
   const authed = isOwner || s === STAFF_TOKEN();
@@ -43,7 +43,7 @@ export function can(session: Session, perm?: string): boolean {
  * and on sensitive pages. (getSession's cookie copy is fine only for hiding UI.)
  */
 export async function authoritativePerms(): Promise<string[] | "*"> {
-  const c = cookies();
+  const c = await cookies();
   const session = c.get("bd_session")?.value;
   if (session === OWNER_TOKEN()) return "*";
   if (session !== STAFF_TOKEN()) return []; // not authenticated as staff

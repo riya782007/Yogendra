@@ -13,7 +13,8 @@ import { PrintButton } from "@/components/admin/PrintButton";
 
 export const metadata = { title: "Packing Slip" };
 
-export default async function PackingSlip({ params }: { params: { id: string } }) {
+export default async function PackingSlip(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const sb = supabaseServer();
   const { data: order } = await sb.from("orders")
     .select("id,invoice_no,channel,customer_name,customer_phone,buyer_address,payment_mode,amount_paid,total,courier_name,tracking_no,created_at, order_items(qty, product:products(id,name,sku,thumbnail_path), variant:variants(id,product_id,sku,color,image_paths))")

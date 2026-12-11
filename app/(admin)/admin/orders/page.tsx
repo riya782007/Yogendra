@@ -15,7 +15,8 @@ const CH_STYLE: Record<string, string> = {
   wholesale: "bg-gold/15 text-gold-dark",
 };
 
-export default async function StorefrontOrders({ searchParams }: { searchParams?: { tab?: string } }) {
+export default async function StorefrontOrders(props: { searchParams?: Promise<{ tab?: string }> }) {
+  const searchParams = await props.searchParams;
   const sb = supabaseServer();
   const tab = searchParams?.tab === "handled" ? "handled" : "new";
   let rows: any[] = [];

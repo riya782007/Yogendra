@@ -20,7 +20,10 @@ const CH_STYLE: Record<string, string> = {
   retail: "bg-emerald-mist text-emerald-dark", wholesale: "bg-gold/15 text-gold-dark", pos: "bg-blue-100 text-blue-700",
 };
 
-export default async function SalesRecords({ searchParams }: { searchParams: { page?: string; q?: string; channel?: string; from?: string; to?: string; sort?: string; amount?: string } }) {
+export default async function SalesRecords(
+  props: { searchParams: Promise<{ page?: string; q?: string; channel?: string; from?: string; to?: string; sort?: string; amount?: string }> }
+) {
+  const searchParams = await props.searchParams;
   const page = parseInt(searchParams.page ?? "1", 10) || 1;
   const q = searchParams.q ?? "";
   const amount = searchParams.amount ?? "";
