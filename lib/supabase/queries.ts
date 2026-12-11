@@ -1285,7 +1285,7 @@ export async function getProductBySku(sku: string): Promise<
 
 export async function getProductSkus(): Promise<{ sku: string; slug: string }[]> {
   const sb = supabaseServer();
-  const data = await fetchAll((f, t) => sb.from("products").select("sku, category:categories(slug)").eq("status", "published").range(f, t));
+  const data = await fetchAll((f, t) => sb.from("products").select("sku, category:categories(slug)").eq("status", "published").order("sku").range(f, t));
   return (data ?? []).map((r: any) => ({ sku: r.sku, slug: r.category?.slug ?? "all" }));
 }
 
@@ -2217,8 +2217,8 @@ export async function getStorefront(
   }
   const [revs, pimgs, vimgs, formula] = await Promise.all([
     (async () => { const { data } = await sb.from("reviews").select("product_id, rating").limit(5000); return data ?? []; })().catch(() => [] as any[]),
-    fetchAll((f, t) => sb.from("product_images").select("product_id, path, sort, kind").order("sort", { ascending: true }).range(f, t)).catch(() => [] as any[]),
-    fetchAll((f, t) => sb.from("variants").select("id, product_id, image_paths, qty").range(f, t)).catch(() => [] as any[]),
+    fetchAll((f, t) => sb.from("product_images").select("product_id, path, sort, kind").order("sort", { ascending: true }).order("id").range(f, t)).catch(() => [] as any[]),
+    fetchAll((f, t) => sb.from("variants").select("id, product_id, image_paths, qty").order("id").range(f, t)).catch(() => [] as any[]),
     getPricingFormula(),
   ]);
   const agg = new Map<string, { sum: number; n: number }>();
@@ -2953,22 +2953,22 @@ async function loadStorefrontSearchExtras(): Promise<Record<string, StoreSearchE
   const RICH =
     "id,subcategory_id,style_id,gc_title:generated_content->>title,gc_tags:generated_content->tags,gc_kw:generated_content->seo->keywords";
   const BASIC = "id,subcategory_id,style_id";
-  const first = await sb.from("products").select(RICH).eq("status", "published").range(0, 999);
+  const first = await sb.from("products").select(RICH).eq("status", "published").order("id").range(0, 999);
   let rows: any[];
   const useRich = !first.error;
   if (!useRich) {
-    rows = await fetchAll((f, t) => sb.from("products").select(BASIC).eq("status", "published").range(f, t));
+    rows = await fetchAll((f, t) => sb.from("products").select(BASIC).eq("status", "published").order("id").range(f, t));
   } else {
     rows = [...((first.data as any[]) ?? [])];
     for (let from = 1000; rows.length === from; from += 1000) {
-      const nx = await sb.from("products").select(RICH).eq("status", "published").range(from, from + 999);
+      const nx = await sb.from("products").select(RICH).eq("status", "published").order("id").range(from, from + 999);
       const chunk = (nx.data as any[]) ?? [];
       rows.push(...chunk);
       if (chunk.length < 1000) break;
     }
   }
   const [vars, subsRes, stylesRes] = await Promise.all([
-    fetchAll((f, t) => sb.from("variants").select("product_id,color").range(f, t)),
+    fetchAll((f, t) => sb.from("variants").select("id,product_id,color").order("id").range(f, t)),
     sb.from("subcategories").select("id,name"),
     sb.from("styles").select("id,name"),
   ]);
@@ -3227,7 +3227,7 @@ export async function getAbandonedCarts(opts?: { search?: string; limit?: number
 }
 export async function getSitemapData() {
   const sb = supabaseServer();
-  const data = await fetchAll((f, t) => sb.from("products").select("sku, category:categories(slug)").eq("status", "published").range(f, t));
+  const data = await fetchAll((f, t) => sb.from("products").select("sku, category:categories(slug)").eq("status", "published").order("sku").range(f, t));
   const { data: cats } = await sb.from("categories").select("slug");
   return { products: ((data as any[]) ?? []).map((p) => ({ sku: p.sku, slug: p.category?.slug ?? "all" })), categories: ((cats as any[]) ?? []).map((c) => c.slug) };
 }
@@ -3237,7 +3237,7 @@ import { classify as _classify, DEFAULT_RULE as _RULE } from "../inventory";
 export type ReorderCandidate = { sku: string; name: string; category: string; qty: number; base_wholesale: number; daysSince: number | null; cls: string };
 export async function getReorderCandidates(): Promise<ReorderCandidate[]> {
   const sb = supabaseServer();
-  const data = await fetchAll((f, t) => sb.from("products").select("sku,name,qty,base_wholesale,last_movement_at,category:categories(name)").range(f, t));
+  const data = await fetchAll((f, t) => sb.from("products").select("sku,name,qty,base_wholesale,last_movement_at,category:categories(name)").order("sku").range(f, t));
   const now = new Date();
   return ((data as any[]) ?? []).map((p) => {
     const cls = _classify({ qty: p.qty, lastMovementAt: p.last_movement_at }, _RULE, now);
