@@ -58,8 +58,13 @@ async function fetchAll<T = any>(
 async function fetchByIds<T = any>(ids: string[], build: (chunk: string[]) => PromiseLike<{ data: T[] | null }>): Promise<T[]> {
   const out: T[] = [];
   for (let i = 0; i < ids.length; i += 200) {
-    const { data } = await build(ids.slice(i, i + 200));
-    out.push(...((data as T[]) ?? []));
+    // Page each chunk: PostgREST caps a reply at 1000 rows and 200 designs can have more colour rows.
+    for (let from = 0; ; from += 1000) {
+      const { data } = await (build(ids.slice(i, i + 200)) as any).order("id").range(from, from + 999);
+      const rows = (data as T[]) ?? [];
+      out.push(...rows);
+      if (rows.length < 1000) break;
+    }
   }
   return out;
 }
