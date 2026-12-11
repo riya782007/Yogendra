@@ -4,20 +4,22 @@ import { useEffect } from "react";
 const WORKER = "https://bd-media.kborse702.workers.dev/storage/v1/object/public/";
 const SITE = "/api/media/"; // netlify.toml proxies this to the Worker
 const FLAG = "bd-media-via-site";
-const WAIT_MS = 5000;
+const WAIT_MS = 3000;
+const REMEMBER_MS = 3 * 24 * 3600 * 1000; // a device whose connection stalls is remembered for 3 days
 
 /**
  * Photos and videos are served by the Cloudflare Worker on *.workers.dev. On some connections (Dec 2026:
  * the owner's shop PC) small replies from it work but photos stall forever, so pages showed empty boxes.
  *
- * This watches every <img>/<video> pointing at the Worker. Once one is on screen, it gets 5 seconds; if
+ * This watches every <img>/<video> pointing at the Worker. Once one is on screen, it gets 3 seconds; if
  * it hasn't loaded by then (or it errors), it is switched to the same photo through this site, and the
- * rest of the visit switches every photo straight away. Visitors whose connection is fine never use the
+ * device uses the site copies straight away for the next 3 days. Visitors whose connection is fine never use the
  * site path, so it costs nothing extra for them. No JavaScript = the page simply behaves as before.
  */
 export function MediaFallback() {
   useEffect(() => {
-    const read = () => { try { return sessionStorage.getItem(FLAG) === "1"; } catch { return false; } };
+    // Remembered on the device (not just this tab), so a shared WhatsApp link opened later doesn't wait again.
+    const read = () => { try { return Date.now() - Number(localStorage.getItem(FLAG) || 0) < REMEMBER_MS; } catch { return false; } };
     let viaSite = read();
     const swapUrl = (u: string) => (u.startsWith(WORKER) ? SITE + u.slice(WORKER.length) : u);
 
@@ -45,7 +47,7 @@ export function MediaFallback() {
       }
     };
     const goSite = () => {
-      if (!viaSite) { viaSite = true; try { sessionStorage.setItem(FLAG, "1"); } catch { /* private mode */ } }
+      if (!viaSite) { viaSite = true; try { localStorage.setItem(FLAG, String(Date.now())); } catch { /* private mode */ } }
       document.querySelectorAll<HTMLImageElement | HTMLVideoElement>("img, video").forEach((el) => { if (usesWorker(el)) swap(el); });
     };
     const usesWorker = (el: Element) =>
